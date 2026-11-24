@@ -13,7 +13,7 @@ This list names direct dev dependencies only. Packages they pull in keep their o
 - duckdb: MIT (dev dependency, runs the gold view SQL in the tests; the name comes from the package classifier, not the license field)
 - sqlglot: MIT (dev dependency, parses the gold view SQL in the tests)
 
-The `glue39` dependency group (Python 3.9 check only) pins every package it installs. License names are read from installed metadata with `.venv39/bin/python -c "from importlib.metadata import metadata; print(metadata('attrs')['License-Expression'])"` after `make glue39`; some packages carry the name only in a classifier.
+The `glue39` dependency group (Python 3.9 check only) pins every package it installs. Check: run `make glue39`, then `.venv39/bin/python scripts/list_licenses.py glue39`, which prints the license expression, the license field and the license classifiers of each package.
 
 - pytest 8.4.2: MIT
 - hypothesis 6.141.1: MPL-2.0

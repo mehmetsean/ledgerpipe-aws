@@ -31,3 +31,10 @@ def test_license_fields():
 def test_runtime_dependencies_are_empty():
     data = tomllib.loads(read("pyproject.toml"))
     assert data["project"]["dependencies"] == []
+
+
+def test_glue39_pins_are_exact():
+    group = tomllib.loads(read("pyproject.toml"))["dependency-groups"]["glue39"]
+    assert len(group) >= 11
+    for pin in group:
+        assert re.fullmatch(r"[A-Za-z0-9_.-]+==[0-9][0-9A-Za-z.]*", pin), pin
