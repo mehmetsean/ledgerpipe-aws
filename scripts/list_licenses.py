@@ -1,7 +1,13 @@
+from __future__ import annotations
+
 import re
 import sys
 from importlib.metadata import metadata
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from importlib.metadata import PackageMetadata
 
 NAMES = [
     "pytest",
@@ -11,9 +17,6 @@ NAMES = [
     "hypothesis",
     "moto",
     "boto3",
-    "pyarrow",
-    "duckdb",
-    "sqlglot",
 ]
 
 
@@ -29,7 +32,7 @@ def glue39_names() -> list[str]:
     return re.findall(r'"([A-Za-z0-9_.-]+)==', block.group(1))
 
 
-def classifiers(info) -> list[str]:
+def classifiers(info: PackageMetadata) -> list[str]:
     classes = info.get_all("Classifier") or []
     return [c.split(" :: ")[-1] for c in classes if "License ::" in c]
 
