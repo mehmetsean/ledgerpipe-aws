@@ -1,6 +1,6 @@
 .PHONY: setup lint types test glue39 all
 
-GLUE39_TESTS = tests/test_landing.py tests/test_manifest.py tests/test_planting.py
+GLUE39_TESTS = tests/test_landing.py tests/test_manifest.py tests/test_planting.py tests/test_checksum.py
 
 setup:
 	uv venv --clear --python 3.12 .venv

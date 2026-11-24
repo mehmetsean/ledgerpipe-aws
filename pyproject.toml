@@ -19,6 +19,8 @@ dev = [
     "ruff==0.17.6",
     "mypy==2.4.1",
     "hypothesis==6.170.17",
+    "moto[s3]==5.2.6",
+    "boto3==1.44.11",
     "synthbiz @ git+https://github.com/mehmetsean/synthbiz@e60de623bba11135dac1794a8e883bcc9b02face",
 ]
 
