@@ -1,10 +1,10 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: specification only. No code exists yet. Every feature below is planned, not built.
+Status: early build. Only `schema.py` and its tests exist. Every other feature below is planned, not built.
 
 ## Problem
 
-A finance data pipeline on AWS has many moving parts: buckets, a catalog, a transform job, a query engine, a trigger, an orchestrator and the IAM that ties them together. Small example repos often show the Terraform but not a way to check it, and most need a live account to prove anything. A reader who wants to see a tested, least privilege layout for ledger data, with accounting checks before load and an estimate of what one run costs, has to build it from scratch.
+A finance data pipeline on AWS has many moving parts: buckets, a catalog, a transform job, a query engine, a trigger, an orchestrator and the IAM that ties them together. A reader who wants to see a tested, least privilege layout for ledger data, with accounting checks before load and an estimate of what one run costs, has to build it from scratch.
 
 ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. Plain Python holds the logic (quality checks, transform, handlers, cost estimate). Every claim is planned to have an offline check: moto for AWS API calls, direct handler calls, a walk of the state machine definition, DuckDB running the same view SQL on the same Parquet files, and `terraform validate`, `terraform test` with mock providers, tflint and checkov for the infrastructure. No AWS account is used. The code has never run on a real AWS account; the README is planned to say so in its first section.
 
@@ -14,7 +14,7 @@ ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. P
 - Trainers who need a runnable example with known synthetic data and known planted problems.
 - Teams who want to use the pattern commercially (license section below).
 
-## Scope (v0.1)
+## Planned scope (v0.1)
 
 1. Terraform (required_version >= 1.7 for mock providers; AWS and archive providers pinned at build time):
    - S3 buckets: `landing`, `lake` (bronze and silver prefixes), `athena-results`, `access-logs`. Public access blocked, versioning on, SSE-KMS with one customer managed key with rotation, TLS-only bucket policies, lifecycle rules that expire noncurrent object versions, objects tagged `superseded=true` and old query results. No rule expires a current batch prefix by age.
@@ -34,7 +34,7 @@ ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. P
 ## Non-goals
 
 - No deploy to a real account, no remote state backend, no CI deploy job.
-- No Spark, no Delta Lake, no row-level MERGE (a separate PySpark project covers those). No streaming.
+- No Spark, no Delta Lake, no row-level MERGE. No streaming.
 - No deployed Airflow or MWAA. The DAG file is tested offline only; docs/orchestration.md maps each state to a DAG task.
 - No LocalStack dependency (its Glue and Athena support needs a paid plan per https://docs.localstack.cloud/aws/licensing/ as read on 2026-11-24).
 - No real or employer data, no real account ids or ARNs. Placeholders only.
@@ -46,24 +46,24 @@ One batch = one synthbiz dataset (`synthbiz generate --format csv`, the ten tabl
 1. Upload to `s3://<landing>/batches/<batch_id>/`; manifest.json is uploaded last and marks the batch complete.
 2. EventBridge rule fires `on_landing`. It reads the manifest, checks every listed file exists with the listed SHA-256 (S3 `ChecksumSHA256` set at upload, so no file bytes are read), and starts `ledgerpipe-run` with execution name `batch-<batch_id>-<first 12 hex of the manifest sha256>`. `batch_id` must match `[a-z0-9-]{1,40}`. Step Functions rejects a second execution with the same name, so a repeated event starts nothing. A fixed batch re-uploaded under the same `batch_id` has a different manifest hash, so it gets a new name.
 3. State machine: `QualityGate` (Lambda) then `Choice`. On error-level failures: copy the batch to `landing/rejected/<batch_id>/`, write the check report, end in `Fail`. On pass: `CopyToBronze` (Lambda copy to `lake/bronze/<table>/batch_id=<id>/`), `Transform` (Glue `startJobRun.sync`), `SwapSilver` (Glue UpdateTable points each unpartitioned silver table at the new batch prefix; for `journal_lines`, which is partitioned by `period`, it runs BatchCreatePartition or BatchUpdatePartition so every partition location points at the new batch, and tags the old prefix `superseded=true`), `CreateViews` (Athena `startQueryExecution.sync`, one per gold file, in a Map state), `RunReport` (Lambda writes `runs/<batch_id>/report.json` with counts, check results, timings and the cost estimate). Catch blocks on every Task route to a failure report.
-4. Layers. Bronze: CSV as landed, immutable, one prefix per batch. Silver: typed Parquet, `journal_lines` partitioned by `period`. Gold: views `fct_gl_line`, `fct_trial_balance_monthly`, `rpt_income_statement_monthly`, `rpt_balance_sheet_monthly`, `rpt_ar_aging`, `rpt_ap_aging`, `dim_account`. A subset of these names matches the finance mart names in the sister dbt project. No script compares the two projects.
+4. Layers. Bronze: CSV as landed, immutable, one prefix per batch. Silver: typed Parquet, `journal_lines` partitioned by `period`. Gold: views `fct_gl_line`, `fct_trial_balance_monthly`, `rpt_income_statement_monthly`, `rpt_balance_sheet_monthly`, `rpt_ar_aging`, `rpt_ap_aging`, `dim_account`.
 
 ## Design and trade-offs
 
-- Orchestrator. (a) Airflow: more often named in postings (judgment), but MWAA has a standing cost and local Airflow is heavy in CI. (b) Chosen: Step Functions, defined in Terraform, triggered by EventBridge, least privilege per state. Its ASL is JSON, so a test can walk it offline.
+- Orchestrator. (a) Airflow: managed Airflow on AWS bills for its environment while it exists (https://aws.amazon.com/managed-workflows-for-apache-airflow/pricing/), and local Airflow is a larger install for a check that runs on every change. (b) Chosen: Step Functions, defined in Terraform, triggered by EventBridge, least privilege per state. Its ASL is JSON, so a test can walk it offline.
 - Trigger. (a) S3 to Lambda notification per object: one event per file, needs batch assembly logic. (b) Chosen: EventBridge on the manifest object only, then a Lambda completeness check. One event per batch, idempotent by execution name.
-- Landing format. (a) Parquet: smaller, but a quality check in Lambda would need pyarrow and a large package. (b) Chosen: CSV in landing, checked with the stdlib `csv` module; Parquet starts at silver.
+- Landing format. (a) Parquet: a quality check in Lambda would need a third-party Parquet reader, which this design avoids in Lambda. (b) Chosen: CSV in landing, checked with the stdlib `csv` module; Parquet starts at silver.
 - Quality failure policy. (a) Row-level quarantine: partial loads break ledger balance. (b) Chosen: reject the whole batch on any error-level check; warn-level checks are reported and do not block.
-- Transform job. (a) Glue Spark job: more DPU per run, Spark is covered elsewhere. (b) Chosen: Glue Python shell with pyarrow. Shared code avoids syntax newer than the Glue Python version (set explicitly in Terraform and confirmed against the AWS Glue docs at build time); `make check` runs the transform tests under that version with uv. The library set is planned to be confirmed against the AWS Glue docs at build time; if pyarrow is not provided, the job ships a pinned wheel.
+- Transform job. (a) Glue Spark job: a Spark job, Spark is covered elsewhere. (b) Chosen: Glue Python shell with pyarrow. Shared code avoids syntax newer than the Glue Python version (set explicitly in Terraform and confirmed against the AWS Glue docs at build time); `make all` runs the transform tests under that version with uv. The library set is planned to be confirmed against the AWS Glue docs at build time; if pyarrow is not provided, the job ships a pinned wheel.
 - Load pattern. (a) Overwrite silver in place: readers can see a half-written table. (b) Chosen: write a new batch prefix, then swap the Glue table location; the old prefix stays until the lifecycle rule removes it, so rollback is one UpdateTable call.
-- Gold. (a) Materialized Parquet: faster reads, one more job. (b) Chosen: Athena views over silver. Same SQL files run in DuckDB for tests. Views are created by the state machine, not Terraform, because Athena view DDL is stored in an encoded catalog form that is hard to write by hand.
-- Encryption. (a) SSE-S3: no key cost, fails checkov KMS rules. (b) Chosen: one customer managed KMS key with rotation; its fixed monthly charge is part of the cost note.
-- Bronze CSV catalog tables. OpenCSVSerDe cannot read embedded newlines. Bronze tables are for lineage and exclude free-text fields (`memo`); silver is the query layer.
+- Gold. (a) Materialized Parquet: one more job to run. (b) Chosen: Athena views over silver. Same SQL files run in DuckDB for tests. Views are created by the state machine, not Terraform.
+- Encryption. (a) SSE-S3: no key cost. (b) Chosen: one customer managed KMS key with rotation; its fixed monthly charge is part of the cost note.
+- Bronze CSV catalog tables. Embedded newlines are risky in CSV catalog tables, so bronze tables are for lineage and exclude free-text fields (`memo`); silver is the query layer.
 - Money stays in integer cents through silver; gold views divide by 100 only in display columns.
 
 ## Modules and typed public APIs (src/ledgerpipe/)
 
-- `schema.py`: `TABLES: Mapping[str, TableSpec]`; `@dataclass(frozen=True) class TableSpec(name: str, columns: tuple[Column, ...], primary_key: tuple[str, ...])`; `def columns(table: str) -> list[str]`.
+- `schema.py`: `TABLES: Mapping[str, TableSpec]`; `@dataclass(frozen=True) class TableSpec(name: str, columns: tuple[Column, ...], primary_key: tuple[str, ...], foreign_keys: Mapping[str, str])`; `def columns(table: str) -> list[str]`.
 - `landing.py`: `class LandingError(ValueError)`; `def read_table(stream: TextIO, table: str) -> Iterator[dict[str, str]]` (header must equal the spec; bad UTF-8, `csv.Error`, missing or extra columns raise `LandingError` with the table and line).
 - `manifest.py`: `@dataclass(frozen=True) class BatchManifest(batch_id: str, files: Mapping[str, str])`; `def parse_manifest(text: str) -> BatchManifest`; `def missing_files(m: BatchManifest, present: Mapping[str, str]) -> list[str]`.
 - `quality.py`: `@dataclass(frozen=True) class CheckResult(name: str, table: str, severity: Literal["error", "warn"], failed_rows: int, sample_ids: tuple[str, ...])`; `def run_checks(tables: Mapping[str, Iterable[Mapping[str, str]]]) -> list[CheckResult]`; `def is_blocking(results: Sequence[CheckResult]) -> bool`. Checks: header match, non-empty tables, primary key unique and not null, foreign keys resolve, integer cents parse and are not negative where the schema says so, `period` is `YYYY-MM`, every `je_id` has debits equal to credits, subledger amounts tie to their journal entry.
@@ -94,14 +94,14 @@ N landing rows in total, E journal entries, K key values, P periods, I open invo
 
 ## Benchmark (benchmarks/run.py)
 
-Inputs: synthbiz seed 42, sizes small, medium and large, 12 and 36 months. Equality is asserted before any number is reported.
+Inputs: synthbiz seed 42, sizes small, medium and large, 12 and 36 months. Equality is planned to be asserted before any number is reported.
 1. Quality checks: streaming stdlib pass versus a pandas baseline that loads every table and runs the same checks. Metrics: median wall time of 5 runs, peak memory (tracemalloc), same results.
 2. Bytes scanned (the Athena cost driver): for each gold view, bytes read from CSV (whole files, the baseline) versus Parquet column chunks for the referenced columns, and versus Parquet with a one-period filter on the partitioned table. Bytes come from Parquet metadata; Athena's own accounting may differ.
 Output: docs/benchmark.md with the table, machine line and exact commands.
 
 ## README numbers
 
-`scripts/reproduce_readme.py --check` prints every number in the README and fails if one differs. `make check` runs it. The headline number is the bytes-scanned ratio of CSV to partitioned Parquet for one gold view on the seed 42 medium dataset. docs/benchmark.md says the pandas baseline compares time and memory only and is not the AWS cost driver; the bytes table comes first.
+`scripts/reproduce_readme.py --check` prints every number in the README and fails if one differs. `make all` is planned to run it. The headline number is the bytes-scanned ratio of CSV to partitioned Parquet for one gold view on the seed 42 medium dataset. docs/benchmark.md says the pandas baseline compares time and memory only and is not the AWS cost driver; the bytes table comes first.
 
 ## Cost note per run
 
@@ -113,9 +113,9 @@ Output: docs/benchmark.md with the table, machine line and exact commands.
 
 ## CI
 
-The README says which checks ran locally and that CI starts when the repo is public. One workflow, `ci.yml`, runs the same commands as `make check`: ruff, mypy strict on `src/`, pytest with coverage, the DuckDB proof, terraform fmt, validate and test, tflint, checkov, and the benchmark in quick mode (equality only). While the repository is private, every job, including the summary job, runs on `[self-hosted, tuzunko-local]`; when it is public, every job moves to `ubuntu-latest`. Tool versions (Terraform, tflint, ruleset, checkov, Python) are pinned in one file and checked by `make check`. Python setup uses uv.
+The README is planned to say which checks ran locally. One workflow, `ci.yml`, is planned to run the same commands as `make all`: ruff, mypy strict on `src/`, pytest with coverage, the DuckDB proof, terraform fmt, validate and test, tflint, checkov, and the benchmark in quick mode (equality only). Tool versions (Terraform, tflint, ruleset, checkov, Python) are pinned in one file and checked by `make all`. Python setup uses uv.
 
-## Build order
+## Planned module order
 
 1. Scaffold, pins, schema from synthbiz.
 2. Landing reader and manifest, with property tests.
@@ -133,7 +133,7 @@ The README says which checks ran locally and that CI starts when the repo is pub
 
 ## Decisions
 
-See docs/adr. The name ledgerpipe-aws was checked against GitHub repository search before the repo was created (command: `gh search repos ledgerpipe-aws`).
+See docs/adr.
 
 ## Repo layout
 
@@ -156,8 +156,8 @@ LICENSE  README.md  DATA.md  THIRD_PARTY_NOTICES.md
 ## Honest limits
 
 - Never ran on a real AWS account. No `terraform apply`, no real Lambda, Glue, Athena or Step Functions run.
-- moto does not run SQL: Athena results are empty unless queued, so view SQL is proven only in DuckDB, whose dialect is close to but not the same as Athena's Trino engine.
-- moto does not run Glue scripts (not confirmed for `start_job_run`), runs Lambda only through Docker (not used here), and runs Step Functions executions only with an extra parser option (not used here); the ASL walk stands in.
+- View SQL is planned to be proven in DuckDB, whose dialect is close to but not the same as Athena's Trino engine. The moto Athena tests check call shapes only.
+- The Glue job and the state machine are planned to be checked by direct function calls and the ASL walk, not by running them in moto.
 - S3 to EventBridge delivery is not tested; handlers get sample event JSON.
 - Terraform mock providers return fake values; a passing plan does not prove apply works or that IAM allows every call at runtime. No IAM policy simulation is done.
 - Cost figures are estimates from a dated price file and local usage, not a bill.

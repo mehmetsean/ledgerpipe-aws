@@ -1,6 +1,5 @@
 # Third-party notices
 
-
 - pytest: MIT
 - pytest-cov: MIT
 - ruff: MIT

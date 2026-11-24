@@ -9,7 +9,7 @@ A reader who wants a tested, least privilege AWS layout for ledger data, with ac
 ## Constraints
 
 - No AWS account, no cloud spend, no paid tool.
-- Lambda code uses the standard library only.
+- Lambda code is planned to use the standard library only.
 - Every claim has a check a reader can run.
 
 ## Planned module boundaries

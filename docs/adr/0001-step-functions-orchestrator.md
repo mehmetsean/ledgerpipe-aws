@@ -2,8 +2,8 @@
 
 Status: accepted.
 
-Context: the pipeline needs an orchestrator. Airflow is named often in job postings. Managed Airflow on AWS has a standing monthly cost, and local Airflow is heavy for a check that runs on every change.
+Context: the pipeline needs an orchestrator. Managed Airflow on AWS bills for its environment while it exists (https://aws.amazon.com/managed-workflows-for-apache-airflow/pricing/), and local Airflow is a larger install for a check that runs on every change.
 
-Decision: Step Functions, defined in Terraform and started by EventBridge. The definition is JSON, so a test can walk it with no AWS call.
+Decision: Step Functions, defined in Terraform and started by EventBridge. The definition is JSON, so a test is planned to walk it with no AWS call.
 
-Consequence: a text mapping of each state to an Airflow task is planned in docs, marked not built.
+Consequence: one Airflow DAG file, not deployed, is planned to call the same Python functions, with a text mapping from each state to a DAG task in docs.

@@ -13,7 +13,7 @@ Not affiliated with Amazon Web Services.
 1. Install: `make setup`
 2. Run the checks: `make all`
 
-The checks today run ruff, mypy in strict mode and pytest. They cover the schema and the license fields. CI starts when the repo is public.
+The checks today run ruff, mypy in strict mode and pytest. They cover the schema and the license fields. The workflow in `.github/workflows/ci.yml` runs the same commands as `make all`. The dev install pulls synthbiz from GitHub, so it needs network access.
 
 ## Limits
 

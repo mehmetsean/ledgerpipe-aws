@@ -33,6 +33,9 @@ def test_primary_keys_are_real_columns():
         assert spec.primary_key
         assert set(spec.primary_key) <= set(names)
         assert set(spec.foreign_keys) <= set(names)
+        for target in spec.foreign_keys.values():
+            table, column = target.split(".")
+            assert column in columns(table)
 
 
 def test_columns_match_generated_csv_header(tmp_path):
@@ -54,8 +57,10 @@ def test_columns_match_generated_csv_header(tmp_path):
             str(out),
         ]
     )
-    assert code in (0, None)
+    assert code == 0
+    assert (out / "manifest.json").exists()
     for table in TABLES:
         text = (out / f"{table}.csv").read_text(encoding="utf-8")
         header = next(csv.reader(io.StringIO(text)))
+        assert len(text.splitlines()) > 1
         assert header == columns(table)
