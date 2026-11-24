@@ -44,9 +44,70 @@ def test_header_only_gives_no_rows():
     assert list(read_table(text_stream(HEADER + "\n"), "vendors")) == []
 
 
-def test_unknown_table():
+def test_unknown_table_raises_on_call():
     with pytest.raises(LandingError, match=re.escape("nope: unknown table")):
-        list(read_table(text_stream(""), "nope"))
+        read_table(text_stream(""), "nope")
+
+
+def test_unknown_table_name_is_cut():
+    message = "n" * 80 + "...: unknown table"
+    with pytest.raises(LandingError, match=re.escape(message)):
+        read_table(text_stream(""), "n" * 200)
+
+
+def test_byte_order_mark():
+    stream = text_stream("\ufeff" + HEADER + "\nV1,Acme,parts,30\n")
+    message = "vendors line 1: file starts with a byte order mark"
+    with pytest.raises(LandingError, match=re.escape(message)):
+        list(read_table(stream, "vendors"))
+
+
+def test_byte_order_mark_from_binary_stream():
+    stream = binary_stream(b"\xef\xbb\xbf" + HEADER.encode() + b"\n")
+    message = "vendors line 1: file starts with a byte order mark"
+    with pytest.raises(LandingError, match=re.escape(message)):
+        list(read_table(stream, "vendors"))
+
+
+def test_duplicate_header_names_same_length():
+    names = ["vendor_id", "vendor_id", "category", "terms_days"]
+    message = "vendors line 1: duplicate header names ['vendor_id']"
+    with pytest.raises(LandingError, match=re.escape(message)):
+        list(read_table(text_stream(",".join(names) + "\n"), "vendors"))
+
+
+def test_duplicate_header_names_extra_column():
+    stream = text_stream(HEADER + ",terms_days\n")
+    message = "vendors line 1: duplicate header names ['terms_days']"
+    with pytest.raises(LandingError, match=re.escape(message)):
+        list(read_table(stream, "vendors"))
+
+
+def test_field_over_csv_limit():
+    big = "x" * (csv.field_size_limit() + 1)
+    stream = text_stream(f"{HEADER}\nV1,{big},parts,30\n")
+    message = "vendors line 2: csv error: field larger than field limit (131072)"
+    with pytest.raises(LandingError, match=re.escape(message)):
+        list(read_table(stream, "vendors"))
+
+
+def test_header_names_listed_are_capped():
+    names = [f"c{i}" for i in range(25)]
+    stream = text_stream(",".join(names) + "\n")
+    shown = [f"c{i}" for i in range(10)]
+    message = (
+        f"vendors line 1: header mismatch, missing {VENDORS}, extra {shown} and 15 more"
+    )
+    with pytest.raises(LandingError, match=re.escape(message)):
+        list(read_table(stream, "vendors"))
+
+
+def test_long_header_name_is_cut():
+    stream = text_stream("y" * 200 + "\n")
+    extra = "['" + "y" * 80 + "...']"
+    message = f"vendors line 1: header mismatch, missing {VENDORS}, extra {extra}"
+    with pytest.raises(LandingError, match=re.escape(message)):
+        list(read_table(stream, "vendors"))
 
 
 def test_empty_file():
@@ -154,17 +215,22 @@ def test_round_trip_any_field_text(rows):
 @given(data=st.binary(max_size=200))
 def test_random_bytes_raise_only_landing_error(data):
     try:
-        list(read_table(binary_stream(data), "vendors"))
+        rows = list(read_table(binary_stream(data), "vendors"))
     except LandingError:
-        pass
+        return
+    assert data.startswith(HEADER.encode())
+    assert all(list(row) == VENDORS for row in rows)
 
 
 @given(text=st.text(max_size=200))
 def test_random_text_raises_only_landing_error(text):
     try:
-        list(read_table(text_stream(text), "vendors"))
+        rows = list(read_table(text_stream(text), "vendors"))
     except LandingError:
-        pass
+        return
+    assert text.startswith(HEADER)
+    assert all(list(row) == VENDORS for row in rows)
+    assert all(isinstance(v, str) for row in rows for v in row.values())
 
 
 @given(
@@ -177,10 +243,12 @@ def test_wrong_shape_after_good_header_raises_only_landing_error(rows, drop):
     writer.writerow(VENDORS[1:] if drop else VENDORS)
     writer.writerows(rows)
     buffer.seek(0)
-    try:
-        list(read_table(buffer, "vendors"))
-    except LandingError:
-        pass
+    if drop or any(len(r) != 4 for r in rows):
+        with pytest.raises(LandingError, match=re.escape("vendors line ")):
+            list(read_table(buffer, "vendors"))
+    else:
+        got = [list(r.values()) for r in read_table(buffer, "vendors")]
+        assert got == rows
 
 
 @given(table=st.sampled_from(sorted(TABLES)), cut=st.integers(0, 4))

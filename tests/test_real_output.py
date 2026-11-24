@@ -1,4 +1,3 @@
-import csv
 import hashlib
 
 import pytest
@@ -22,8 +21,10 @@ def test_all_tables_read_with_expected_row_counts(batch):
         path = batch / f"{table}.csv"
         with path.open("r", encoding="utf-8", newline="") as handle:
             rows = list(read_table(handle, table))
-        with path.open("r", encoding="utf-8", newline="") as handle:
-            expected = sum(1 for _ in csv.reader(handle)) - 1
+        data = path.read_bytes()
+        assert b'"' not in data
+        assert data.endswith(b"\n")
+        expected = data.count(b"\n") - 1
         assert len(rows) > 0
         assert len(rows) == expected
 
@@ -38,5 +39,6 @@ def test_manifest_matches_files_on_disk(batch):
         if p.name != "manifest.json"
     }
     assert missing_files(m, present) == []
-    del present["vendors.csv"]
-    assert missing_files(m, present) == ["vendors.csv"]
+    first = sorted(present)[0]
+    del present[first]
+    assert missing_files(m, present) == [first]

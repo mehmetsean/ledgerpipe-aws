@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 BATCH_ID = re.compile(r"[a-z0-9-]{1,40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
+FILE_NAME = re.compile(r"[A-Za-z_]{1,60}\.(csv|json|md|txt)")
+LIMIT = 80
 
 
 class ManifestError(ValueError):
@@ -17,11 +19,28 @@ class BatchManifest:
     files: Mapping[str, str]
 
 
+def _short(value: str) -> str:
+    if len(value) <= LIMIT:
+        return value
+    return value[:LIMIT] + "..."
+
+
+def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key {_short(key)!r}")
+        result[key] = value
+    return result
+
+
 def parse_manifest(text: str, batch_id: str) -> BatchManifest:
     if not BATCH_ID.fullmatch(batch_id):
-        raise ManifestError(f"batch_id {batch_id!r} must match [a-z0-9-]{{1,40}}")
+        raise ManifestError(
+            f"batch_id {_short(batch_id)!r} must match [a-z0-9-]{{1,40}}"
+        )
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_no_duplicates)
     except (ValueError, RecursionError) as err:
         raise ManifestError(f"manifest is not valid JSON: {err}") from err
     if not isinstance(data, dict):
@@ -34,9 +53,13 @@ def parse_manifest(text: str, batch_id: str) -> BatchManifest:
     if not files:
         raise ManifestError("manifest 'files' is empty")
     for name, digest in files.items():
+        if not FILE_NAME.fullmatch(name):
+            raise ManifestError(
+                f"manifest file name {_short(name)!r} is not a valid file name"
+            )
         if not isinstance(digest, str) or not SHA256.fullmatch(digest):
             raise ManifestError(
-                f"manifest file {name!r} needs a lowercase sha256 hex digest"
+                f"manifest file {_short(name)!r} needs a lowercase sha256 hex digest"
             )
     return BatchManifest(batch_id=batch_id, files=dict(files))
 

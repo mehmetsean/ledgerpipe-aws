@@ -22,6 +22,10 @@ A reader who wants a tested, least privilege AWS layout for ledger data, with ac
 - `ledgerpipe.asl`: load and walk the state machine definition.
 - `ledgerpipe.cost`: itemized cost estimate from a dated price file.
 
+## Caller duties
+
+Callers open files with `encoding="utf-8", newline=""`. Size caps are the caller's job: the manifest text (about 1 MB) and the number of rows.
+
 ## Options and choice
 
 See "Design and trade-offs" in [spec.md](spec.md) and the decision records in [adr](adr).

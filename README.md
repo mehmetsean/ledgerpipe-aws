@@ -15,6 +15,10 @@ Not affiliated with Amazon Web Services.
 
 The checks today run ruff, mypy in strict mode and pytest. They cover the schema, the landing reader, the manifest parser and the license fields. The property tests use hypothesis. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict and pytest. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
 
+## Usage notes
+
+Callers open files with `encoding="utf-8", newline=""`. Size caps are the caller's job: the manifest text (about 1 MB) and the number of rows.
+
 ## Limits
 
 - No deploy to a real account is planned.
