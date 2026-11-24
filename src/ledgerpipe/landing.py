@@ -51,7 +51,7 @@ def _rows(stream: TextIO, table: str, expected: list[str]) -> Iterator[dict[str,
                     f"{table} line {reader.line_num}: "
                     f"expected {len(expected)} fields, got {len(row)}"
                 )
-            yield dict(zip(expected, row, strict=True))
+            yield dict(zip(expected, row))
     except csv.Error as err:
         raise LandingError(f"{table} line {reader.line_num}: csv error: {err}") from err
     except UnicodeDecodeError as err:

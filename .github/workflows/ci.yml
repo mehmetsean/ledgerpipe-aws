@@ -25,6 +25,7 @@ jobs:
       - run: ruff format --check .
       - run: mypy --strict src
       - run: pytest
+      - run: make glue39
 
   ci:
     name: ci

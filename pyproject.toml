@@ -22,6 +22,12 @@ dev = [
     "synthbiz @ git+https://github.com/mehmetsean/synthbiz@e60de623bba11135dac1794a8e883bcc9b02face",
 ]
 
+[dependency-groups]
+glue39 = [
+    "pytest==8.4.2",
+    "hypothesis==6.141.1",
+]
+
 [tool.hatch.metadata]
 allow-direct-references = true
 
@@ -36,6 +42,7 @@ testpaths = ["tests"]
 addopts = "--cov=ledgerpipe --cov-report=term-missing"
 
 [tool.ruff]
+target-version = "py39"
 line-length = 88
 extend-exclude = ["docs", "*.md"]
 src = ["src", "tests"]
@@ -43,6 +50,10 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
+[tool.ruff.lint.isort]
+extra-standard-library = ["tomllib"]
+
 [tool.mypy]
 strict = true
+python_version = "3.9"
 files = ["src"]
