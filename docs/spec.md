@@ -41,6 +41,8 @@ ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. P
 
 ## Data flow and naming
 
+Every step below is planned, not built.
+
 One batch = one synthbiz dataset (`synthbiz generate --format csv`, the ten tables, labels.csv and manifest.json; check: `python -m synthbiz generate --help` at the pinned tag). Column names are planned to be copied from `synthbiz.schema.columns()` at the pinned tag, and a test compares them with the CSV header row.
 
 1. Upload to `s3://<landing>/batches/<batch_id>/`; manifest.json is uploaded last and marks the batch complete.
@@ -50,18 +52,22 @@ One batch = one synthbiz dataset (`synthbiz generate --format csv`, the ten tabl
 
 ## Design and trade-offs
 
+Each item is a design decision for planned behavior, not built behavior.
+
 - Orchestrator. (a) Airflow: managed Airflow on AWS bills for its environment while it exists (https://aws.amazon.com/managed-workflows-for-apache-airflow/pricing/), and local Airflow is a larger install for a check that runs on every change. (b) Chosen: Step Functions, defined in Terraform, triggered by EventBridge, least privilege per state. Its ASL is JSON, so a test can walk it offline.
 - Trigger. (a) S3 to Lambda notification per object: one event per file, needs batch assembly logic. (b) Chosen: EventBridge on the manifest object only, then a Lambda completeness check. One event per batch, idempotent by execution name.
 - Landing format. (a) Parquet: a quality check in Lambda would need a third-party Parquet reader, which this design avoids in Lambda. (b) Chosen: CSV in landing, checked with the stdlib `csv` module; Parquet starts at silver.
 - Quality failure policy. (a) Row-level quarantine: partial loads break ledger balance. (b) Chosen: reject the whole batch on any error-level check; warn-level checks are reported and do not block.
 - Transform job. (a) Glue Spark job: heavier than needed for ten small tables. (b) Chosen: Glue Python shell with pyarrow. Shared code avoids syntax newer than the Glue Python version (set explicitly in Terraform and confirmed against the AWS Glue docs at build time); `make all` is planned to run the transform tests under that version with uv. The library set is planned to be confirmed against the AWS Glue docs at build time; if pyarrow is not provided, the job ships a pinned wheel.
-- Load pattern. (a) Overwrite silver in place: readers can see a half-written table. (b) Chosen: write a new batch prefix, then swap the Glue table location; the old prefix stays until the lifecycle rule removes it, so rollback is one UpdateTable call.
+- Load pattern. (a) Overwrite silver in place: readers can see a half-written table. (b) Chosen: write a new batch prefix, then swap the Glue table location; the old prefix is planned to stay until the lifecycle rule removes it, so rollback is planned to be one UpdateTable call.
 - Gold. (a) Materialized Parquet: one more job to run. (b) Chosen: Athena views over silver. The same SQL files are planned to run in DuckDB for tests. Views are created by the state machine, not Terraform.
 - Encryption. (a) SSE-S3: no key cost. (b) Chosen: one customer managed KMS key with rotation; its fixed monthly charge is part of the cost note.
-- Bronze CSV catalog tables. Embedded newlines are risky in CSV catalog tables, so bronze tables are for lineage and exclude free-text fields (`memo`); silver is the query layer.
+- Bronze CSV catalog tables. Embedded newlines are risky in CSV catalog tables, so bronze tables are planned to be for lineage and to exclude free-text fields (`memo`); silver is the query layer.
 - Money stays in integer cents through silver; gold views are planned to divide by 100 only in display columns.
 
 ## Modules and typed public APIs (src/ledgerpipe/)
+
+Only `schema.py` is built. Every other module below is planned, not built.
 
 - `schema.py`: `TABLES: Mapping[str, TableSpec]`; `@dataclass(frozen=True) class TableSpec(name: str, columns: tuple[Column, ...], primary_key: tuple[str, ...], foreign_keys: Mapping[str, str])`; `def columns(table: str) -> list[str]`.
 - `landing.py`: `class LandingError(ValueError)`; `def read_table(stream: TextIO, table: str) -> Iterator[dict[str, str]]` (header must equal the spec; bad UTF-8, `csv.Error`, missing or extra columns raise `LandingError` with the table and line).
@@ -74,6 +80,8 @@ One batch = one synthbiz dataset (`synthbiz generate --format csv`, the ten tabl
 - `cost.py`: `@dataclass(frozen=True) class Prices` (loaded from `prices.toml`, each line with source URL, region and date); `@dataclass(frozen=True) class RunUsage(lambda_gb_seconds: Decimal, lambda_requests: int, sfn_transitions: int, glue_dpu_seconds: Decimal, athena_bytes: Sequence[int], s3_puts: int, s3_gets: int)`; `def estimate(usage: RunUsage, prices: Prices) -> CostEstimate` (itemized, `Decimal`, applies per-query minimum bytes and minimum billed durations as listed in `prices.toml`).
 
 ## Algorithm complexity
+
+These bounds are design targets for planned code, not measured.
 
 N landing rows in total, E journal entries, K key values, P periods, I open invoices, S states and T transitions in the ASL. Quality checks: one streaming pass, O(N) time; memory O(K) for the key and foreign-key sets plus O(E) for entry totals, total across all tables. Manifest completeness: O(files). Transform: O(N) cast and write; partitioning by period is a hash bucket, O(N). ASL validate: O(S + T) reachability by BFS; walk: O(path length). Gold views: trial balance is one hash aggregate, O(N); aging joins open invoices to month ends, O(I P). Cost estimate: O(queries).
 
@@ -140,6 +148,8 @@ The README is planned to say which checks ran locally. One workflow, `ci.yml`, i
 See docs/adr.
 
 ## Repo layout
+
+Target layout. Only `src/ledgerpipe/schema.py` and its tests exist today.
 
 ```
 dags/                  ledgerpipe_run.py (Airflow, not deployed)
