@@ -1,6 +1,6 @@
 # ledgerpipe-aws
 
-Status: early build. Built so far: the table schema copied from synthbiz, the landing CSV reader and the batch manifest parser, with unit and property tests, and a test that reads real synthbiz output. The quality checks, the pipeline, the Terraform and the handlers are not built yet. The planned design is in [docs/spec.md](docs/spec.md) and [docs/design.md](docs/design.md).
+Status: early build. Built so far: the table schema copied from synthbiz, the landing CSV reader, the batch manifest parser, a seeded helper that plants quality errors into a batch, and a decoder for the S3 SHA-256 checksum, with unit and property tests, and a test that reads real synthbiz output. The quality checks, the pipeline, the Terraform and the handlers are not built yet. The planned design is in [docs/spec.md](docs/spec.md) and [docs/design.md](docs/design.md).
 
 ledgerpipe-aws is planned to be a small, checkable AWS pipeline for synthetic ledger data: S3, Glue, Athena, Lambda, EventBridge and Step Functions, described in Terraform, with plain Python for the logic. Every claim is planned to have a check that runs on this machine with no AWS account.
 
@@ -13,9 +13,11 @@ Not affiliated with Amazon Web Services.
 1. Install: `make setup`
 2. Run the checks: `make all`
 
-The checks today run ruff, mypy in strict mode and pytest. They cover the schema, the landing reader, the manifest parser and the license fields. The property tests use hypothesis. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict and pytest. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
+The checks today run ruff, mypy in strict mode, pytest and `make glue39`. They cover the schema, the landing reader, the manifest parser, the planting helper, the checksum decoder (with moto, no AWS account) and the license fields. The property tests use hypothesis. `make glue39` runs the shared module tests under Python 3.9, the version of the Glue Python shell job type, with uv. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict, pytest and `make glue39`. The checks run locally with `make all`. CI starts when the repository is public. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
 
 ## Usage notes
+
+`make glue39` needs uv and a network download of Python 3.9 the first time.
 
 Callers open files with `encoding="utf-8", newline=""`. Size caps are the caller's job: the manifest text (about 1 MB) and the number of rows.
 

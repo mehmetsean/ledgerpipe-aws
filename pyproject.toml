@@ -19,7 +19,15 @@ dev = [
     "ruff==0.17.6",
     "mypy==2.4.1",
     "hypothesis==6.170.17",
+    "moto[s3]==5.2.6",
+    "boto3==1.44.11",
     "synthbiz @ git+https://github.com/mehmetsean/synthbiz@e60de623bba11135dac1794a8e883bcc9b02face",
+]
+
+[dependency-groups]
+glue39 = [
+    "pytest==8.4.2",
+    "hypothesis==6.141.1",
 ]
 
 [tool.hatch.metadata]
@@ -33,15 +41,19 @@ packages = ["src/ledgerpipe"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=ledgerpipe --cov-report=term-missing"
+addopts = "--cov=ledgerpipe --cov-report=term-missing --cov-fail-under=100"
 
 [tool.ruff]
+target-version = "py39"
 line-length = 88
 extend-exclude = ["docs", "*.md"]
 src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+extra-standard-library = ["tomllib"]
 
 [tool.mypy]
 strict = true

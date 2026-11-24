@@ -1,6 +1,6 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: early build. Built so far: `schema.py`, `landing.py` and `manifest.py`, with tests. Every other feature below is planned, not built.
+Status: early build. Built so far: `schema.py`, `landing.py`, `manifest.py`, `planting.py` and `checksum.py`, with tests, and the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
 
 ## Problem
 
@@ -17,9 +17,9 @@ ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. P
 ## Planned scope (v0.1)
 
 1. Terraform (required_version >= 1.7 for mock providers; AWS and archive providers pinned at build time):
-   - S3 buckets: `landing`, `lake` (bronze and silver prefixes), `athena-results`, `access-logs`. Public access blocked, versioning on, SSE-KMS with one customer managed key with rotation, TLS-only bucket policies, lifecycle rules that expire noncurrent object versions, objects tagged `superseded=true` and old query results. No rule expires a current batch prefix by age.
+   - S3 buckets: `landing`, `lake` (bronze and silver prefixes), `athena-results`, `access-logs`. Public access blocked, versioning on, SSE-KMS with one customer managed key with rotation, TLS-only bucket policies, lifecycle rules that expire noncurrent object versions, objects tagged `superseded=true` 7 days after the object was created, and old query results. No other rule expires a batch prefix by age.
    - Glue catalog: databases `ledger_bronze`, `ledger_silver`, `ledger_gold`; one table per synthbiz table in bronze (CSV) and silver (Parquet).
-   - Glue job `ledgerpipe-transform` (Python shell type): bronze CSV to silver Parquet.
+   - Glue job `ledgerpipe-transform` (Python shell type, Python 3.9): bronze CSV to silver Parquet.
    - Athena workgroup `ledgerpipe` with enforced settings, encrypted result location and a bytes-scanned cutoff per query.
    - Airflow DAG file `dags/ledgerpipe_run.py` (not deployed; it calls the same Python functions as the Lambdas and Glue job and is tested offline, see Tests).
    - Lambda functions: `on_landing` (trigger), `quality_gate`, `run_report`. Stdlib only, zipped with the archive provider.
@@ -27,7 +27,7 @@ ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. P
    - Step Functions state machine `ledgerpipe-run` (ASL JSON from a template file).
    - IAM: one role per function, job and state machine; policies built with `aws_iam_policy_document`, naming exact bucket prefixes, table ARNs and function ARNs. No `*` action and no `*` resource except where an AWS API accepts no resource ARN; each such case is listed with a reason in docs/iam.md.
 2. Data quality checks as plain Python on the landing CSV, before any load.
-3. Gold layer as Athena views (`sql/gold/*.sql`), created by the state machine after each load.
+3. Gold layer as Athena views (`sql/gold/*.sql`), created by the state machine after each load. Definitions are in the Gold views section.
 4. Cost note per run: an itemized estimate from measured usage and a dated price file.
 5. A local run of the whole flow with no AWS account (demo section).
 
@@ -45,33 +45,46 @@ Every step below is planned, not built.
 
 One batch = one synthbiz dataset (`synthbiz generate --format csv`, the ten tables, labels.csv and manifest.json; check: `python -m synthbiz generate --help` at the pinned tag). Column names are planned to be copied from `synthbiz.schema.columns()` at the pinned tag, and a test compares them with the CSV header row.
 
-1. Upload to `s3://<landing>/batches/<batch_id>/`; manifest.json is uploaded last and marks the batch complete.
-2. EventBridge rule fires `on_landing`. It reads the manifest, checks every listed file exists with the listed SHA-256 (S3 `ChecksumSHA256` set at upload, so no file bytes are read), and starts `ledgerpipe-run` with execution name `batch-<batch_id>-<first 12 hex of the manifest sha256>`. `batch_id` must match `[a-z0-9-]{1,40}`. A second execution with the same name is planned to be rejected, which a moto test is planned to confirm, so a repeated event starts nothing. A fixed batch re-uploaded under the same `batch_id` has a different manifest hash, so it gets a new name.
-3. State machine: `QualityGate` (Lambda) then `Choice`. On error-level failures: copy the batch to `landing/rejected/<batch_id>/`, write the check report, end in `Fail`. On pass: `CopyToBronze` (Lambda copy to `lake/bronze/<table>/batch_id=<id>/`), `Transform` (Glue `startJobRun.sync`), `SwapSilver` (Glue UpdateTable points each unpartitioned silver table at the new batch prefix; for `journal_lines`, which is partitioned by `period`, it runs BatchCreatePartition or BatchUpdatePartition so every partition location points at the new batch, and tags the old prefix `superseded=true`), `CreateViews` (Athena `startQueryExecution.sync`, one per gold file, in a Map state), `RunReport` (Lambda writes `runs/<batch_id>/report.json` with counts, check results, timings and the cost estimate). Catch blocks on every Task route to a failure report.
+1. Upload the whole synthbiz folder to `s3://<landing>/batches/<batch_id>/`, not only the CSV files: the ten table CSVs, `labels.csv`, `README.txt`, `data_dictionary.md` and `schema.json`. Every file is a single part `PutObject` with `ChecksumAlgorithm=SHA256` (S3 allows up to 5 GiB for one PutObject; check the file sizes with `wc -c` on any generated batch; limits: https://docs.aws.amazon.com/AmazonS3/latest/userguide/upload-objects.html). `manifest.json` is uploaded last and marks the batch complete. Check the file list: the `files` object in the `manifest.json` of any generated batch.
+2. EventBridge rule fires `on_landing`. It reads the manifest, checks that every entry in the manifest `files` object exists with the listed SHA-256, whatever its extension, so `README.txt`, `data_dictionary.md` and `schema.json` are checked like the CSV files (S3 `ChecksumSHA256` set at upload, so no file bytes are read; `checksum.sha256_hex` turns the base64 value into hex and raises `ChecksumError` for a missing or composite value, which a multipart upload produces and which is not the file SHA-256; built, with moto tests for single part, multipart and no checksum), and starts `ledgerpipe-run` with execution name `batch-<batch_id>-<first 12 hex of the manifest sha256>`. `batch_id` must match `[a-z0-9-]{1,40}`. A second `StartExecution` with the same name starts no second execution in two cases, each with its own moto test planned. Same name and same input as a running execution: Step Functions returns the running execution and no error (https://docs.aws.amazon.com/step-functions/latest/apireference/API_StartExecution.html, read 2026-11-24). Same name and a different input, or a closed execution with that name (names are reusable 90 days after close): `ExecutionAlreadyExists`, which `on_landing` catches and reports as already started. If moto differs from the AWS documentation, the test pins the moto behavior and the difference is listed in the limits. A repeated event starts nothing either way. A fixed batch re-uploaded under the same `batch_id` has a different manifest hash, so it gets a new name.
+3. State machine: `QualityGate` (Lambda) then `Choice`. On error-level failures: copy the batch to `landing/rejected/<batch_id>/`, write the check report, end in `Fail`. On pass: `CopyToBronze` (Lambda copy to `lake/bronze/<table>/batch_id=<id>/`), `Transform` (Glue `startJobRun.sync`), `SwapSilver` (Glue UpdateTable points each unpartitioned silver table at the new batch prefix; for `journal_lines`, which is partitioned by `period`, it runs BatchCreatePartition or BatchUpdatePartition so every partition location points at the new batch, and records the previous locations in the run report and tags every object of the old prefix `superseded=true` with one `PutObjectTagging` call per object), `CreateViews` (Athena `startQueryExecution.sync`, one per gold file, in a Map state), `RunReport` (Lambda writes `runs/<batch_id>/report.json` with counts, check results, timings and the cost estimate). Catch blocks on every Task route to a failure report.
 4. Layers. Bronze: CSV as landed, immutable, one prefix per batch. Silver: typed Parquet, `journal_lines` partitioned by `period`. Gold: views `fct_gl_line`, `fct_trial_balance_monthly`, `rpt_income_statement_monthly`, `rpt_balance_sheet_monthly`, `rpt_ar_aging`, `rpt_ap_aging`, `dim_account`.
+
+## Gold views
+
+These definitions are planned, not built. Sources are the silver tables; amounts stay in integer cents, as in ADR 3. `sql/gold/*.sql` is planned to hold one file per view and to run unchanged in DuckDB for the tests.
+
+- `dim_account`: one row per account from `chart_of_accounts`.
+- `fct_gl_line`: one row per `journal_lines` row joined to `dim_account`, with `signed_cents` = `debit_cents - credit_cents` for `normal_balance = 'DEBIT'` and `credit_cents - debit_cents` for `'CREDIT'`. A positive value is a movement on the normal side of the account.
+- `fct_trial_balance_monthly`: grain account and `period`. Columns: `debit_cents`, `credit_cents` (sums for the period), `movement_cents` (sum of `signed_cents`) and `balance_cents` (running sum of `movement_cents` up to and including the period, signed by `normal_balance`). Per period, the sum of `debit_cents` equals the sum of `credit_cents`.
+- `rpt_income_statement_monthly`: grain `period`. `revenue_cents` is the sum of `movement_cents` for `REVENUE` accounts, `expense_cents` the same for `EXPENSE` accounts, `net_income_cents` is `revenue_cents - expense_cents`.
+- `rpt_balance_sheet_monthly`: grain `period` and `account_type` for `ASSET`, `LIABILITY` and `EQUITY` from `balance_cents`, plus a `current_earnings` line equal to the cumulative `net_income_cents`, so assets equal liabilities plus equity plus current earnings.
+- `rpt_ar_aging` and `rpt_ap_aging`: grain open invoice at each month end. The balance of an invoice at month end M is its `amount_cents` minus the sum of `ar_receipts` (or `ap_payments`) with a date on or before M, for invoices dated on or before M. An invoice is open when the balance is not zero, so an overpaid invoice (negative balance) is open too. `days_past_due` = M minus `due_date`. Buckets: `0-30` (30 days or fewer, including invoices not yet due), `31-60`, `61-90` and `over 90`. The sum of balances per month end is planned to equal the `AR_CONTROL` (or `AP_CONTROL`) account balance in `fct_trial_balance_monthly`, asserted in the DuckDB proof.
 
 ## Design and trade-offs
 
 Each item is a design decision for planned behavior, not built behavior.
 
-- Orchestrator. (a) Airflow: managed Airflow on AWS bills for its environment while it exists (https://aws.amazon.com/managed-workflows-for-apache-airflow/pricing/), and local Airflow is a larger install for a check that runs on every change. (b) Chosen: Step Functions, defined in Terraform, triggered by EventBridge, least privilege per state. Its ASL is JSON, so a test can walk it offline.
+- Orchestrator. (a) Airflow: managed Airflow on AWS bills for its environment while it exists (https://aws.amazon.com/managed-workflows-for-apache-airflow/pricing/), and local Airflow adds apache-airflow as a pinned dependency group. (b) Chosen: Step Functions, defined in Terraform, triggered by EventBridge, least privilege per state. Its ASL is JSON, so a test can walk it offline.
 - Trigger. (a) S3 to Lambda notification per object: one event per file, needs batch assembly logic. (b) Chosen: EventBridge on the manifest object only, then a Lambda completeness check. One event per batch, idempotent by execution name.
 - Landing format. (a) Parquet: a quality check in Lambda would need a third-party Parquet reader, which this design avoids in Lambda. (b) Chosen: CSV in landing, checked with the stdlib `csv` module; Parquet starts at silver.
-- Quality failure policy. (a) Row-level quarantine: partial loads break ledger balance. (b) Chosen: reject the whole batch on any error-level check; warn-level checks are reported and do not block.
-- Transform job. (a) Glue Spark job: heavier than needed for ten small tables. (b) Chosen: Glue Python shell with pyarrow. Shared code avoids syntax newer than the Glue Python version (set explicitly in Terraform and confirmed against the AWS Glue docs at build time); `make all` is planned to run the transform tests under that version with uv. The library set is planned to be confirmed against the AWS Glue docs at build time; if pyarrow is not provided, the job ships a pinned wheel.
-- Load pattern. (a) Overwrite silver in place: readers can see a half-written table. (b) Chosen: write a new batch prefix, then swap the Glue table location; the old prefix is planned to stay until the lifecycle rule removes it, so rollback is planned to be one UpdateTable call.
+- Quality failure policy. (a) Entry-level quarantine: move every line of a failing `je_id` to a quarantine prefix and load the rest. This keeps each loaded entry balanced, so balance alone is not the reason against it. (b) Chosen: reject the whole batch on any error-level check; warn-level checks are reported and do not block. Reasons: subledger tables tie to journal entries and to the control accounts, so loading without a quarantined entry leaves invoices or payments with no ledger entry and the gold ties fail; a duplicate primary key, an orphan foreign key or a bad period has no entry to move; and v0.1 has no path to repair and replay a quarantined entry. Entry-level quarantine is a possible later option, not planned.
+- Transform job. (a) Glue Spark job: more setup than ten small tables need, not measured. (b) Chosen: Glue Python shell with pyarrow, on Python 3.9, the version the Python shell job type offers (https://docs.aws.amazon.com/glue/latest/dg/add-job-python.html, read 2026-11-24), set in Terraform. Shared modules use no syntax newer than 3.9, and `make glue39` runs their tests under Python 3.9 with uv; `make all` includes it (built for the modules that exist). The shared modules ship to the job as a zip in `--extra-py-files`. pyarrow is planned to ship as a pinned wheel in the same argument, since Python shell jobs on 3.9 take `.whl` and not `.egg` files.
+- Load pattern. (a) Overwrite silver in place: readers can see a half-written table. (b) Chosen: write a new batch prefix, then swap the Glue table location; the old prefix is planned to stay until the lifecycle rule removes it. Rollback is planned as a sequence, not one call: one `UpdateTable` per unpartitioned silver table, and for `journal_lines`, which is partitioned by `period`, `BatchUpdatePartition` with at most 100 entries per call, so ceil(P / 100) calls for P partitions, then `DeleteObjectTagging` for each object of the restored prefix so the lifecycle rule keeps it. The sequence is not atomic: a reader between two calls can see a mix of batches. The IAM role for the swap and rollback needs `glue:UpdateTable`, `glue:BatchUpdatePartition`, `glue:BatchCreatePartition`, `glue:GetPartitions`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`, scoped to the silver table ARNs and the lake prefix, and listed in docs/iam.md. Rollback window: the lifecycle rule is planned to expire objects tagged `superseded=true` 7 days after the object was created (S3 counts the age from creation, not from the tag), so a batch superseded more than 7 days after it was written has about zero rollback window. `run_report` is planned to record the earliest expiry date of the old prefix. After the window, the only way back is to re-run the old batch from landing.
 - Gold. (a) Materialized Parquet: one more job to run. (b) Chosen: Athena views over silver. The same SQL files are planned to run in DuckDB for tests. Views are created by the state machine, not Terraform.
-- Encryption. (a) SSE-S3: no key cost. (b) Chosen: one customer managed KMS key with rotation; its fixed monthly charge is part of the cost note.
+- Encryption. (a) SSE-S3: no separate key charge (the KMS price is at https://aws.amazon.com/kms/pricing/). (b) Chosen: one customer managed KMS key with rotation; its fixed monthly charge is part of the cost note.
 - Bronze CSV catalog tables. Embedded newlines are risky in CSV catalog tables, so bronze tables are planned to be for lineage and to exclude free-text fields (`memo`); silver is the query layer.
 - Money stays in integer cents through silver; gold views are planned to divide by 100 only in display columns.
 
 ## Modules and typed public APIs (src/ledgerpipe/)
 
-`schema.py`, `landing.py` and `manifest.py` are built. Every other module below is planned, not built.
+`schema.py`, `landing.py`, `manifest.py`, `planting.py` and `checksum.py` are built. Every other module below is planned, not built. The tests of `landing`, `manifest`, `planting` and `checksum` (not the moto and synthbiz tests) run under Python 3.9 with `make glue39`; `schema` is imported by the landing tests.
 
 - `schema.py`: `TABLES: Mapping[str, TableSpec]`; `@dataclass(frozen=True) class TableSpec(name: str, columns: tuple[Column, ...], primary_key: tuple[str, ...], foreign_keys: Mapping[str, str])`; `def columns(table: str) -> list[str]`.
 - `landing.py`: `class LandingError(ValueError)`; `def read_table(stream: TextIO, table: str) -> Iterator[dict[str, str]]` (header must equal the spec; bad UTF-8, `csv.Error`, missing or extra columns, wrong field counts, duplicate header names, a byte order mark and oversize fields raise `LandingError` with the table and line; an unknown table raises on the call; the caller opens the file with `encoding="utf-8", newline=""` and sets size caps).
 - `manifest.py`: `@dataclass(frozen=True) class BatchManifest(batch_id: str, files: Mapping[str, str])`; `def parse_manifest(text: str, batch_id: str) -> BatchManifest` (the synthbiz manifest has no batch id, so the caller passes the one from the upload prefix); `def missing_files(m: BatchManifest, present: Mapping[str, str]) -> list[str]` (sorted names that are absent or have a different SHA-256); `ManifestError(ValueError)` for bad JSON, duplicate keys, wrong shape, missing keys or a bad id, file name or digest. Echoed values in messages are cut to 80 characters.
+- `planting.py`: `Row = dict[str, str]`; `@dataclass(frozen=True) class Counts(unbalanced: int = 1, orphan_fk: int = 1, duplicate_pk: int = 1, bad_period: int = 1, negative_cents: int = 1)`; `@dataclass(frozen=True) class Planted(unbalanced, orphan_fk, duplicate_pk, bad_period, negative_cents: tuple[str, ...])`; `def plant(tables: Mapping[str, Sequence[Mapping[str, str]]], seed: int, counts: Counts = Counts()) -> tuple[dict[str, list[Row]], Planted]`; `PlantingError(ValueError)`. synthbiz plants no quality errors (a clean batch has none of these problems), so this helper does. It copies the tables and, from a seeded generator, changes distinct rows: adds one cent to the first line of each chosen `je_id` (unbalanced entry), sets `account_id` to `ORPHAN-0` on chosen `journal_lines` rows (orphan foreign key), appends a copy of chosen `customers` rows (duplicate primary key), sets `period` to `2025-13` on other `journal_lines` rows (bad period) and negates `amount_cents` on chosen `ap_invoices` rows (negative cents). On a clean input each check finds exactly the planted count. `Planted` lists the changed ids. Too few candidate rows, a missing table, a negative count or a bad number raises `PlantingError`.
+- `checksum.py`: `class ChecksumError(ValueError)`; `def sha256_hex(head: Mapping[str, object]) -> str` (reads the `ChecksumSHA256` of a `head_object` response made with `ChecksumMode="ENABLED"`).
 - `quality.py`: `@dataclass(frozen=True) class CheckResult(name: str, table: str, severity: Literal["error", "warn"], failed_rows: int, sample_ids: tuple[str, ...])`; `def run_checks(tables: Mapping[str, Iterable[Mapping[str, str]]]) -> list[CheckResult]`; `def is_blocking(results: Sequence[CheckResult]) -> bool`. Checks: header match, non-empty tables, primary key unique and not null, foreign keys resolve, integer cents parse and are not negative where the schema says so, `period` is `YYYY-MM`, every `je_id` has debits equal to credits, subledger amounts tie to their journal entry.
 - `transform.py`: `def cast_row(table: str, row: Mapping[str, str]) -> dict[str, object]`; `def write_parquet(table: str, rows: Iterable[Mapping[str, str]], out_dir: Path, partition_by: str | None = None) -> list[Path]`.
 - `glue_job.py`: `def main(argv: Sequence[str]) -> int` (thin wrapper: S3 paths in, `transform` calls, exit code).
@@ -89,18 +102,19 @@ N landing rows in total, E journal entries, K key values, P periods, I open invo
 
 The landing reader and manifest parser tests are built. Every other item in this section is planned, not built.
 
-- moto: S3 (landing, copy, rejected prefix), Glue catalog (create and get databases and tables, UpdateTable swap), Athena (workgroup create and get, `start_query_execution` call shape only), Step Functions (create and `start_execution`, duplicate execution name rejected, confirmed at build time), EventBridge (rule and target creation only).
+- moto: S3 (landing, copy, rejected prefix, `ChecksumSHA256` of single part and multipart uploads, built for the checksum cases), Glue catalog (create and get databases and tables, UpdateTable swap), Athena (workgroup create and get, `start_query_execution` call shape only), Step Functions (create and `start_execution`; two tests for a repeated name, one with the same input and one with a different input, see Data flow step 2), EventBridge (rule and target creation only).
 - Direct handler calls in pytest with sample S3 EventBridge event JSON and moto clients: complete batch starts one execution; missing file or bad hash starts none and names the file; repeated event starts nothing new.
-- Airflow DAG: `DagBag` import has no errors, the graph has no cycle, task order matches the state machine order, each task calls a function from `src/ledgerpipe`. apache-airflow is a pinned dev extra; no server runs.
+- Airflow DAG: `DagBag` import has no errors, the graph has no cycle, task order matches the state machine order, each task calls a function from `src/ledgerpipe`. apache-airflow is a pinned dependency group `airflow`, separate from the `dev` extra, so `make setup` and `make all` do not install it; it is planned to be installed only by the Airflow check target, and no server runs. THIRD_PARTY_NOTICES.md is planned to change in the same PR that adds the group.
 - Data quality naming: each check in `quality.py` is listed in docs/quality.md with the matching Great Expectations expectation name (a text mapping, not a dependency).
 - Silver swap: a moto test reads the partition locations after the swap and asserts every one points at the new batch.
 - ASL walk: every target state exists, every state is reachable, every Task has a Catch, every path ends in Succeed or Fail, no cycles; walks for pass, quality fail, Glue fail and Athena fail end in the expected state.
 - DuckDB proof: `sql/gold/*.sql` run in DuckDB over the Parquet from `transform.write_parquet`. Expected values come from an independent pure Python sum over the landing CSV and from a hand-derived five-entry fixture written next to the test. Each gold file also parses with sqlglot in the Trino dialect (a parse check only).
 - Terraform: `terraform fmt -check`, `terraform validate`, `terraform test` with `mock_provider "aws"` and `command = plan` (assert public access blocks, KMS encryption, versioning, workgroup enforcement, the lifecycle rule filters (none expires a current batch prefix), IAM `statement` input blocks without `*` actions (asserted on the inputs, because the rendered JSON is a mock string under `mock_provider`), EventBridge pattern on `manifest.json`), tflint with the AWS ruleset pinned, checkov with `--skip-download`; every skipped check is listed in `.checkov.yaml` with a reason.
 - Property tests (hypothesis): random balanced entries pass; changing one line by one cent fails exactly that `je_id`; duplicated primary keys are counted exactly; `read_table` round-trips any field text (commas, quotes, newlines, non-ASCII) written by `csv.writer` (built); malformed input (bad UTF-8, short rows, wrong header) raises `LandingError` and nothing else (built); `cast_row` then Parquet then read back equals the input.
-- Planted problems: run the checks on synthbiz output with anomalies on; each error-level check that targets a labeled anomaly type is planned to flag rows, asserted with a row count above zero.
+- Planted problems: `planting.plant` is built and tested with hypothesis: for any clean generated tables, any seed and counts from 0 to 3, independent check functions in `tests/ledger_checks.py` find exactly the planted count per check; a hand-derived four-line batch and a real synthbiz batch are also tested. When `quality.py` exists, its checks are planned to be asserted against the same counts. The synthbiz labeled anomalies (for example duplicate payments) are a separate test: each error-level check that targets a labeled anomaly type is planned to flag rows, asserted with a row count above zero.
 - Regression: golden counts per table for one seed, with hand-derived totals beside them; cost estimate on a fixed `RunUsage` against a hand-computed value.
-- Coverage target: 90 percent lines for `src/`.
+- Python 3.9: `make glue39` runs `tests/test_landing.py`, `tests/test_manifest.py`, `tests/test_planting.py` and `tests/test_checksum.py` under Python 3.9 with uv (built). The moto checksum tests, the schema test against synthbiz and the real-output tests run on 3.12 only.
+- Coverage: pytest runs with `--cov-fail-under=100` for `src/`, so a drop fails `make all`.
 
 ## Benchmark (benchmarks/run.py)
 
@@ -113,7 +127,7 @@ Output: docs/benchmark.md with the table, machine line and exact commands.
 
 ## README numbers
 
-`scripts/reproduce_readme.py --check` is planned to print every number in the README and to fail if one differs. `make all` is planned to run it. The headline number is planned to be the bytes-scanned ratio of CSV to partitioned Parquet for one gold view on the seed 42 medium dataset. docs/benchmark.md is planned to say the pandas baseline compares time and memory only and is not the AWS cost driver; the bytes table comes first.
+`scripts/reproduce_readme.py` is planned in module step 11, with a test that runs it against a fixture README (one README with right numbers that passes and one with a wrong number that fails). `scripts/reproduce_readme.py --check` prints every number in the README and fails if one differs; it is planned to be wired into `make all` and CI in module step 13, when the README has its numbers. The headline number is planned to be the bytes-scanned ratio of CSV to partitioned Parquet for one gold view on the seed 42 medium dataset. docs/benchmark.md is planned to say the pandas baseline compares time and memory only and is not the AWS cost driver; the bytes table comes first.
 
 ## Cost note per run
 
@@ -121,16 +135,16 @@ Output: docs/benchmark.md with the table, machine line and exact commands.
 
 ## Demo
 
-`make demo` is planned to run one batch end to end with no account: synthbiz writes a batch, moto S3 holds it, `on_landing` is called directly, `asl.walk` drives local stand-ins for each Task (the same Python functions the Lambdas and Glue job call), DuckDB serves the gold views. Output: a static HTML run report (checks, row counts, gold tables, cost estimate) using the `:root` design token block copied from the synthbiz demo, readable on a phone, keyboard reachable, no external calls, checked with the browser check script at desktop and phone sizes. A second command runs a batch with a planted unbalanced entry and shows the rejected path. Every page says "synthetic data".
+`make demo` is planned to run one batch end to end with no account: synthbiz writes a batch, moto S3 holds it, `on_landing` is called directly, `asl.walk` drives local stand-ins for each Task (the same Python functions the Lambdas and Glue job call), DuckDB serves the gold views. Output: a static HTML run report (checks, row counts, gold tables, cost estimate) using the `:root` design token block copied from the synthbiz demo, readable on a phone, keyboard reachable, no external calls, checked with the browser check script at desktop and phone sizes. A second command runs a batch changed by `planting.plant` (built; one unbalanced entry, one orphan foreign key, one duplicate primary key, one bad period and one negative amount, with a fixed seed) and shows the rejected path and the check counts. Every page says "synthetic data".
 
 ## CI
 
-The README is planned to say which checks ran locally. One workflow, `ci.yml`, is planned to run the same commands as `make all`: ruff, mypy strict on `src/`, pytest with coverage, the DuckDB proof, terraform fmt, validate and test, tflint, checkov, and the benchmark in quick mode (equality only). Tool versions (Terraform, tflint, ruleset, checkov, Python) are planned to be pinned in one file and checked by `make all`. Python setup uses uv.
+CI starts when the repository is public. The README says that the checks run locally with `make all` until then. One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest and `make glue39` today (built), and is planned to run the same commands as `make all` as it grows: pytest with coverage, the DuckDB proof, terraform fmt, validate and test, tflint, checkov, and the benchmark in quick mode (equality only). Tool versions (Terraform, tflint, ruleset, checkov, Python) are planned to be pinned in one file and checked by `make all`. Python setup uses uv.
 
 ## Planned module order
 
 1. Scaffold, pins, schema from synthbiz.
-2. Landing reader and manifest, with property tests (built).
+2. Landing reader and manifest, with property tests, the planting helper and the checksum decoder (built).
 3. Quality checks, with property tests and planted problems.
 4. Transform to Parquet and the DuckDB gold proof.
 5. Cost estimate and prices file.
@@ -139,9 +153,9 @@ The README is planned to say which checks ran locally. One workflow, `ci.yml`, i
 8. Terraform storage, catalog and Athena, with terraform test.
 9. Terraform compute, orchestration and IAM, with terraform test.
 10. tflint, checkov and the check pins.
-11. Benchmark and reproduce script.
+11. Benchmark and `scripts/reproduce_readme.py` with its fixture README test.
 12. Local demo and run report.
-13. Docs, README limits and final CI.
+13. Docs, README limits, `reproduce_readme.py --check` in `make all` and CI, and final CI.
 
 ## Decisions
 
@@ -149,11 +163,11 @@ See docs/adr.
 
 ## Repo layout
 
-Target layout. Only `schema.py`, `landing.py`, `manifest.py` and their tests exist today.
+Target layout. Only `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py` and their tests exist today.
 
 ```
 dags/                  ledgerpipe_run.py (Airflow, not deployed)
-src/ledgerpipe/        schema, landing, manifest, quality, transform, glue_job, asl, cost, handlers/
+src/ledgerpipe/        schema, landing, manifest, planting, checksum, quality, transform, glue_job, asl, cost, handlers/
 sql/gold/              one view per file, shared by Athena and DuckDB
 infra/                 main.tf, variables.tf, outputs.tf, versions.tf
 infra/modules/         storage, catalog, compute, orchestration, athena, iam
@@ -174,10 +188,11 @@ Limits that name a test or check describe planned work, not built work.
 - Never ran on a real AWS account. No `terraform apply`, no real Lambda, Glue, Athena or Step Functions run.
 - View SQL is planned to be proven in DuckDB, whose dialect is close to but not the same as Athena's Trino engine. The moto Athena tests are planned to check call shapes only.
 - The Glue job and the state machine are planned to be checked by direct function calls and the ASL walk, not by running them in moto.
+- The moto S3 checksum test cannot show how real S3 marks a composite checksum: moto returns no `ChecksumType` and no `-N` suffix on the checksum for a multipart object, so the test relies on the `-N` suffix of the ETag, and `sha256_hex` also checks the other two signs. Real S3 is not called.
 - S3 to EventBridge delivery is not tested; handlers get sample event JSON.
 - Terraform mock providers return fake values; a passing plan does not prove apply works or that IAM allows every call at runtime. No IAM policy simulation is done.
 - Cost figures are estimates from a dated price file and local usage, not a bill.
-- Glue Python shell may lag the local Python version; shared code is planned to be tested under the Glue version only if it is available through uv.
+- The tests listed above run under Python 3.9 and 3.12 only. The Glue job itself, pyarrow on Python shell 3.9 and the zip in `--extra-py-files` are not run anywhere.
 - Lambda size and time limits are planned to be checked only against local batch sizes.
 
 ## Data and license

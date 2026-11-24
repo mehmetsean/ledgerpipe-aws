@@ -12,3 +12,4 @@ derby.log
 .terraform/
 *.tfstate*
 .duckdb
+.venv39/
