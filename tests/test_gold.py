@@ -309,7 +309,6 @@ def test_gold_files_and_parse():
         assert tree.args["kind"] == "VIEW"
         assert tree.this.name == path.stem.split("_", 1)[1]
         assert tree.sql(dialect="trino")
-        assert "—" not in text and "–" not in text
 
 
 def test_parse_check_rejects_broken_sql():

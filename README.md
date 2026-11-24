@@ -1,6 +1,6 @@
 # ledgerpipe-aws
 
-Status: early build. Built so far: the table schema copied from synthbiz, the landing CSV reader, the batch manifest parser, a seeded helper that plants quality errors into a batch, the quality checks, and a decoder for the S3 SHA-256 checksum, with unit and property tests, and a test that reads real synthbiz output. The pipeline, the Terraform and the handlers are not built yet. The planned design is in [docs/spec.md](docs/spec.md) and [docs/design.md](docs/design.md).
+Status: early build. Built so far: the table schema copied from synthbiz, the landing CSV reader, the batch manifest parser, a seeded helper that plants quality errors into a batch, the quality checks, a decoder for the S3 SHA-256 checksum, the transform to Parquet and seven gold view files run in DuckDB, with unit and property tests, and a test that reads real synthbiz output. The Glue job, the Terraform, the handlers and the state machine are not built yet. The planned design is in [docs/spec.md](docs/spec.md) and [docs/design.md](docs/design.md).
 
 ledgerpipe-aws is planned to be a small, checkable AWS pipeline for synthetic ledger data: S3, Glue, Athena, Lambda, EventBridge and Step Functions, described in Terraform, with plain Python for the logic. Every claim is planned to have a check that runs on this machine with no AWS account.
 
@@ -13,7 +13,7 @@ Not affiliated with Amazon Web Services.
 1. Install: `make setup`
 2. Run the checks: `make all`
 
-The checks today run ruff, mypy in strict mode, pytest and `make glue39`. They cover the schema, the landing reader, the manifest parser, the planting helper, the quality checks, the checksum decoder (with moto, no AWS account) and the license fields. The property tests use hypothesis. `make glue39` runs the shared module tests under Python 3.9, the version of the Glue Python shell job type, with uv. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict, pytest and `make glue39`. The checks run locally with `make all`. While the repository is private, CI runs on a self-hosted runner, and it is planned to move to `ubuntu-latest` when the repository is public. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
+The checks today run ruff, mypy in strict mode, pytest and `make glue39`. They cover the schema, the landing reader, the manifest parser, the planting helper, the quality checks, the checksum decoder (with moto, no AWS account), the transform from CSV rows to Parquet, the gold view SQL run in DuckDB and the license fields. The property tests use hypothesis. The gold view tests compare DuckDB results with a pure Python sum over the landing CSV and with hand-derived values. `make glue39` runs the shared module tests under Python 3.9, the version of the Glue Python shell job type, with uv. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict, pytest and `make glue39`. The checks run locally with `make all`. While the repository is private, CI runs on a self-hosted runner, and it is planned to move to `ubuntu-latest` when the repository is public. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
 
 ## Usage notes
 
@@ -25,6 +25,7 @@ Callers open files with `encoding="utf-8", newline=""`. Size caps are the caller
 
 - No deploy to a real account is planned.
 - All data is synthetic. See [DATA.md](DATA.md).
+- The gold views are tested in DuckDB, not in Athena. A parse check with sqlglot in the Trino dialect covers syntax only.
 
 Decision support only. Not legal, tax, accounting or assurance advice. No guarantee of compliance.
 
