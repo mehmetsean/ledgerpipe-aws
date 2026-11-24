@@ -15,6 +15,8 @@ A reader who wants a tested, least privilege AWS layout for ledger data, with ac
 ## Module boundaries
 
 - `ledgerpipe.schema`: table and column specs copied from synthbiz. Exists today.
+- `ledgerpipe.planting`: exists today. Plants a counted set of quality errors into a batch with a seed, because synthbiz output has none.
+- `ledgerpipe.checksum`: exists today. Turns the S3 `ChecksumSHA256` value into hex and rejects composite values.
 - `ledgerpipe.landing`, `manifest`: exist today. `landing` reads one landed CSV table and raises `LandingError` on a bad header, a bad row, bad UTF-8 or a csv error. `manifest` parses the synthbiz `manifest.json` file list and compares it with the files present.
 - `ledgerpipe.quality`: planned. Runs the accounting checks.
 - `ledgerpipe.transform`, `glue_job`: cast rows and write Parquet.
