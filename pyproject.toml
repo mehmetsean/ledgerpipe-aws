@@ -21,6 +21,9 @@ dev = [
     "hypothesis==6.170.17",
     "moto[s3]==5.2.6",
     "boto3==1.44.11",
+    "pyarrow==26.0.1",
+    "duckdb==2.0.1",
+    "sqlglot==30.35.0",
     "synthbiz @ git+https://github.com/mehmetsean/synthbiz@e60de623bba11135dac1794a8e883bcc9b02face",
 ]
 
@@ -67,3 +70,7 @@ extra-standard-library = ["tomllib"]
 [tool.mypy]
 strict = true
 files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]
+ignore_missing_imports = true
