@@ -113,7 +113,7 @@ Output: docs/benchmark.md with the table, machine line and exact commands.
 
 ## README numbers
 
-`scripts/reproduce_readme.py --check` prints every number in the README and fails if one differs. `make all` is planned to run it. The headline number is the bytes-scanned ratio of CSV to partitioned Parquet for one gold view on the seed 42 medium dataset. docs/benchmark.md says the pandas baseline compares time and memory only and is not the AWS cost driver; the bytes table comes first.
+`scripts/reproduce_readme.py --check` is planned to print every number in the README and to fail if one differs. `make all` is planned to run it. The headline number is planned to be the bytes-scanned ratio of CSV to partitioned Parquet for one gold view on the seed 42 medium dataset. docs/benchmark.md is planned to say the pandas baseline compares time and memory only and is not the AWS cost driver; the bytes table comes first.
 
 ## Cost note per run
 
@@ -169,14 +169,16 @@ LICENSE  README.md  DATA.md  THIRD_PARTY_NOTICES.md
 
 ## Honest limits
 
+Limits that name a test or check describe planned work, not built work.
+
 - Never ran on a real AWS account. No `terraform apply`, no real Lambda, Glue, Athena or Step Functions run.
-- View SQL is planned to be proven in DuckDB, whose dialect is close to but not the same as Athena's Trino engine. The moto Athena tests check call shapes only.
+- View SQL is planned to be proven in DuckDB, whose dialect is close to but not the same as Athena's Trino engine. The moto Athena tests are planned to check call shapes only.
 - The Glue job and the state machine are planned to be checked by direct function calls and the ASL walk, not by running them in moto.
 - S3 to EventBridge delivery is not tested; handlers get sample event JSON.
 - Terraform mock providers return fake values; a passing plan does not prove apply works or that IAM allows every call at runtime. No IAM policy simulation is done.
 - Cost figures are estimates from a dated price file and local usage, not a bill.
-- Glue Python shell may lag the local Python version; shared code is tested under the Glue version only if available through uv.
-- Lambda size and time limits are checked only against local batch sizes.
+- Glue Python shell may lag the local Python version; shared code is planned to be tested under the Glue version only if it is available through uv.
+- Lambda size and time limits are planned to be checked only against local batch sizes.
 
 ## Data and license
 
