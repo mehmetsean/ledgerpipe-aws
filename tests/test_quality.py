@@ -1,16 +1,23 @@
 import re
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from synthbiz.cli import main
 
+from ledger_checks import (
+    bad_periods,
+    duplicate_keys,
+    negative_amounts,
+    orphan_accounts,
+    unbalanced_entries,
+)
 from ledgerpipe.landing import read_table
 from ledgerpipe.planting import Counts, plant
 from ledgerpipe.quality import (
+    ORDER,
     SAMPLE_SIZE,
     SEVERITY,
-    CheckResult,
     QualityError,
     Tally,
     is_blocking,
@@ -154,10 +161,34 @@ def test_hand_derived_each_failure():
 
 def test_tie_failure_and_missing_entry_are_separate():
     inv = [
-        make("ap_invoices", invoice_id="API-1", amount_cents="400", je_id="JE-1"),
-        make("ap_invoices", invoice_id="API-2", amount_cents="500", je_id="JE-1"),
-        make("ap_invoices", invoice_id="API-3", amount_cents="500", je_id="JE-9"),
-        make("ap_invoices", invoice_id="API-4", amount_cents="x", je_id="JE-1"),
+        make(
+            "ap_invoices",
+            expense_account_id="1000",
+            invoice_id="API-1",
+            amount_cents="400",
+            je_id="JE-1",
+        ),
+        make(
+            "ap_invoices",
+            expense_account_id="1000",
+            invoice_id="API-2",
+            amount_cents="500",
+            je_id="JE-1",
+        ),
+        make(
+            "ap_invoices",
+            expense_account_id="1000",
+            invoice_id="API-3",
+            amount_cents="500",
+            je_id="JE-9",
+        ),
+        make(
+            "ap_invoices",
+            expense_account_id="1000",
+            invoice_id="API-4",
+            amount_cents="x",
+            je_id="JE-1",
+        ),
     ]
     results = run_checks(
         ledger(
@@ -167,14 +198,18 @@ def test_tie_failure_and_missing_entry_are_separate():
     assert pick(results, "subledger_ties_to_entry", "ap_invoices").sample_ids == (
         "API-1",
     )
-    assert pick(results, "foreign_key_resolves", "ap_invoices").failed_rows >= 1
+    fk = pick(results, "foreign_key_resolves", "ap_invoices")
+    assert (fk.failed_rows, fk.sample_ids) == (1, ("API-3",))
+    assert pick(results, "subledger_ties_to_entry", "ap_invoices").failed_rows == 1
     assert pick(results, "integer_cents_parse", "ap_invoices").sample_ids == ("API-4",)
 
 
-def test_foreign_key_to_non_key_column_and_empty_value():
-    inv = [make("ap_invoices", invoice_id="API-1", je_id="")]
+def test_empty_foreign_key_value_is_unresolved():
+    inv = [make("ap_invoices", expense_account_id="1000", invoice_id="API-1", je_id="")]
     results = run_checks(ledger([line(1, "JE-1")], ap_invoices=inv))
-    assert "API-1" in pick(results, "foreign_key_resolves", "ap_invoices").sample_ids
+    fk = pick(results, "foreign_key_resolves", "ap_invoices")
+    assert (fk.failed_rows, fk.sample_ids) == (1, ("API-1",))
+    assert pick(results, "subledger_ties_to_entry", "ap_invoices").failed_rows == 0
 
 
 def test_empty_primary_key_and_duplicates_exact():
@@ -214,7 +249,7 @@ def test_missing_and_empty_tables():
 
 
 def test_missing_parent_table_does_not_flag_children():
-    inv = [make("ap_invoices", invoice_id="API-1")]
+    inv = [make("ap_invoices", expense_account_id="1000", invoice_id="API-1")]
     results = run_checks({"ap_invoices": inv})
     assert pick(results, "foreign_key_resolves", "ap_invoices").failed_rows == 0
 
@@ -267,14 +302,6 @@ def test_tally_keeps_smallest_distinct_samples_sorted():
     assert len(tally.samples) == SAMPLE_SIZE
 
 
-def test_severity_table_covers_every_result():
-    results = run_checks(full())
-    for r in results:
-        assert SEVERITY[r.name] == r.severity
-    assert {r.severity for r in results} <= {"error", "warn"}
-    assert CheckResult("a", "b", "warn", 0, ()).failed_rows == 0
-
-
 @st.composite
 def balanced(draw):
     entries = draw(st.integers(min_value=1, max_value=8))
@@ -310,12 +337,6 @@ def test_duplicate_keys_counted_exactly(keys):
     assert result.failed_rows == len(keys) - len(set(keys))
 
 
-@given(st.dictionaries(st.sampled_from(["debit_cents", "credit_cents"]), st.text()))
-def test_arbitrary_cell_text_never_raises_other_errors(cells):
-    rows = [line(1, "JE-1", **cells)]
-    run_checks(ledger(rows))
-
-
 @pytest.fixture(scope="module")
 def batch(tmp_path_factory):
     out = tmp_path_factory.mktemp("quality") / "batch"
@@ -333,6 +354,7 @@ def test_seed_42_batch_is_not_blocking(batch):
     assert not is_blocking(results)
     assert all(r.failed_rows == 0 for r in results if r.severity == "error")
     assert all(len(batch[t]) > 0 for t in TABLES)
+    assert any(int(r["amount_cents"]) < 0 for r in batch["bank_transactions"])
     dup = pick(results, "duplicate_payment", "ap_payments")
     assert dup.severity == "warn"
     assert dup.failed_rows > 0
@@ -365,3 +387,138 @@ def test_planted_errors_are_flagged_with_exact_counts(batch):
         got = pick(results, "subledger_ties_to_entry", table)
         assert got.failed_rows == len(ids)
     assert sum(len(v) for v in expected.values()) >= 2
+    for table, ids in expected.items():
+        got = pick(results, "subledger_ties_to_entry", table)
+        assert got.sample_ids == tuple(sorted(ids))[:SAMPLE_SIZE]
+
+
+def test_every_parent_table_comes_before_its_child():
+    for table, spec in TABLES.items():
+        for target in spec.foreign_keys.values():
+            parent = target.split(".")[0]
+            assert parent != table
+            assert ORDER.index(parent) < ORDER.index(table)
+    assert set(ORDER) == set(TABLES)
+
+
+def test_very_long_integer_is_a_failed_check_not_a_crash():
+    huge = "9" * 5000
+    rows = [line(1, "JE-1", debit=huge), line(2, "JE-1", credit=huge)]
+    results = run_checks(ledger(rows))
+    assert pick(results, "integer_cents_parse", "journal_lines").failed_rows == 2
+    assert pick(results, "entry_balanced", "journal_lines").failed_rows == 0
+
+
+def test_integer_width_edges():
+    ok = "9" * 18
+    bad = "9" * 19
+    rows = [line(1, "JE-1", debit=ok), line(2, "JE-2", debit=bad)]
+    result = pick(run_checks(ledger(rows)), "integer_cents_parse", "journal_lines")
+    assert (result.failed_rows, result.sample_ids) == (1, ("JL-2",))
+
+
+@pytest.mark.parametrize("cell", ["-0", "\u0663", "1.5", " 5", "5 ", "+5", "", "5\n"])
+def test_odd_integer_cells_fail_parse(cell):
+    rows = [line(1, "JE-1", debit=cell)]
+    result = pick(run_checks(ledger(rows)), "integer_cents_parse", "journal_lines")
+    assert result.failed_rows == (0 if cell == "-0" else 1)
+
+
+def test_unparseable_cell_counts_as_zero_in_sums():
+    rows = [line(1, "JE-1", debit=500), line(2, "JE-1", credit="x")]
+    results = run_checks(ledger(rows))
+    assert pick(results, "entry_balanced", "journal_lines").failed_rows == 1
+    assert pick(results, "integer_cents_parse", "journal_lines").failed_rows == 1
+
+
+def test_negative_credit_alone_is_flagged():
+    rows = [line(1, "JE-1", debit=0), line(2, "JE-1", credit=-5)]
+    results = run_checks(ledger(rows))
+    assert pick(results, "amount_not_negative", "journal_lines").sample_ids == ("JL-2",)
+
+
+def test_none_and_non_text_cells_raise_quality_error():
+    bad = line(1, "JE-1")
+    bad["memo"] = None
+    with pytest.raises(
+        QualityError, match=re.escape("journal_lines: column memo is not text")
+    ):
+        run_checks(ledger([bad]))
+    short = line(1, "JE-1")
+    del short["memo"]
+    with pytest.raises(
+        QualityError, match=re.escape("journal_lines: row has no column memo")
+    ):
+        run_checks(ledger([short]))
+
+
+def test_long_keys_are_cut_in_samples():
+    rows = [make("customers", customer_id="K" * 500)] * 2
+    sample = pick(run_checks({"customers": rows}), "primary_key_unique", "customers")
+    assert sample.sample_ids == ("K" * 80 + "...",)
+    with pytest.raises(QualityError, match=re.escape("N" * 80 + ": unknown table")):
+        run_checks({"N" * 500: []})
+
+
+def test_sample_cap_and_eviction_through_run_checks():
+    rows = [make("customers", customer_id=f"C-{n}") for n in range(9, 0, -1)]
+    rows += [make("customers", customer_id=f"C-{n}") for n in range(1, 10)]
+    rows += [make("customers", customer_id="C-9")]
+    result = pick(run_checks({"customers": rows}), "primary_key_unique", "customers")
+    assert result.failed_rows == 10
+    assert result.sample_ids == ("C-1", "C-2", "C-3", "C-4", "C-5")
+
+
+def test_composite_key_with_separator_does_not_collide():
+    rows = [
+        make("reconciling_items", month_end="a|b", ref_id="c"),
+        make("reconciling_items", month_end="a", ref_id="b|c"),
+    ]
+    result = pick(
+        run_checks({"reconciling_items": rows}),
+        "primary_key_unique",
+        "reconciling_items",
+    )
+    assert result.failed_rows == 0
+
+
+def test_whitespace_primary_key_is_not_empty():
+    rows = [make("customers", customer_id=" ")]
+    result = pick(run_checks({"customers": rows}), "primary_key_not_null", "customers")
+    assert result.failed_rows == 0
+
+
+def test_regex_stays_fast_on_a_megabyte_cell():
+    rows = [line(1, "JE-1", debit="9" * 10**6 + "x")]
+    result = pick(run_checks(ledger(rows)), "integer_cents_parse", "journal_lines")
+    assert result.failed_rows == 1
+
+
+def test_severity_is_defined_for_every_check_name():
+    names = {r.name for r in run_checks(full())}
+    assert names == set(SEVERITY)
+
+
+COUNT = st.integers(min_value=0, max_value=3)
+
+
+@settings(max_examples=15, deadline=None)
+@given(st.integers(min_value=0, max_value=10**6), COUNT, COUNT, COUNT, COUNT, COUNT)
+def test_planted_counts_match_independent_checks(batch, seed, u, o, d, b, n):
+    out, planted = plant(batch, seed, Counts(u, o, d, b, n))
+    results = run_checks(out)
+    lines = out["journal_lines"]
+    assert pick(results, "entry_balanced", "journal_lines").failed_rows == u
+    assert u == len(unbalanced_entries(lines))
+    fk = pick(results, "foreign_key_resolves", "journal_lines")
+    assert fk.failed_rows == o == len(orphan_accounts(lines, out["chart_of_accounts"]))
+    dup = pick(results, "primary_key_unique", "customers")
+    assert dup.failed_rows == d == len(duplicate_keys(out["customers"], "customer_id"))
+    assert pick(results, "period_format", "journal_lines").failed_rows == b
+    assert b == len(bad_periods(lines))
+    neg = pick(results, "amount_not_negative", "ap_invoices")
+    assert (
+        neg.failed_rows == n == len(negative_amounts(out["ap_invoices"], "invoice_id"))
+    )
+    assert neg.sample_ids == tuple(sorted(planted.negative_cents))
+    assert is_blocking(results) == bool(u + o + d + b + n)

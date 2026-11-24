@@ -11,7 +11,8 @@ Severity = Literal["error", "warn"]
 Rows = Iterable[Mapping[str, str]]
 
 SAMPLE_SIZE = 5
-INTEGER = re.compile(r"-?[0-9]+")
+INTEGER = re.compile(r"-?[0-9]{1,18}")
+SHOWN = 80
 PERIOD = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
 ORDER = (
     "chart_of_accounts",
@@ -68,11 +69,21 @@ class Tally:
 
     def add(self, key: str) -> None:
         self.count += 1
+        if len(key) > SHOWN:
+            key = key[:SHOWN] + "..."
         if key in self.samples:
             return
         if len(self.samples) < SAMPLE_SIZE or key < self.samples[-1]:
             bisect.insort(self.samples, key)
             del self.samples[SAMPLE_SIZE:]
+
+
+def _cells(row: Mapping[str, str], table: str) -> None:
+    for column in TABLES[table].columns:
+        if column.name not in row:
+            raise QualityError(f"{table}: row has no column {column.name}")
+        if not isinstance(row[column.name], str):
+            raise QualityError(f"{table}: column {column.name} is not text")
 
 
 def _is_int(value: str) -> bool:
@@ -103,17 +114,19 @@ class _Run:
     def table(self, table: str, rows: Rows, present: set[str]) -> None:
         spec = TABLES[table]
         integers = [c.name for c in spec.columns if c.type == "integer"]
-        seen: set[str] = set()
+        seen: set[tuple[str, ...]] = set()
         paid: set[tuple[str, str, str]] = set()
         count = 0
         for row in rows:
             count += 1
-            key = "|".join(row[name] for name in spec.primary_key)
-            if any(row[name] == "" for name in spec.primary_key):
+            _cells(row, table)
+            parts = tuple(row[name] for name in spec.primary_key)
+            key = "|".join(parts)
+            if "" in parts:
                 self.tally("primary_key_not_null", table).add(key)
-            if key in seen:
+            if parts in seen:
                 self.tally("primary_key_unique", table).add(key)
-            seen.add(key)
+            seen.add(parts)
             for column in self.wanted.get(table, ()):
                 self.keys.setdefault((table, column), set()).add(row[column])
             for column, target in spec.foreign_keys.items():
@@ -162,16 +175,13 @@ class _Run:
 def run_checks(tables: Mapping[str, Rows]) -> list[CheckResult]:
     for name in tables:
         if name not in TABLES:
-            raise QualityError(f"{name}: unknown table")
+            raise QualityError(f"{name[:SHOWN]}: unknown table")
     present = {name for name in ORDER if name in tables}
     run = _Run()
     for name in ORDER:
         if name not in present:
             continue
-        try:
-            run.table(name, tables[name], present)
-        except KeyError as err:
-            raise QualityError(f"{name}: row has no column {err.args[0]}") from None
+        run.table(name, tables[name], present)
     run.balance()
     results: list[CheckResult] = []
     for name in ORDER:
