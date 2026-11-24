@@ -13,7 +13,7 @@ Not affiliated with Amazon Web Services.
 1. Install: `make setup`
 2. Run the checks: `make all`
 
-The checks today run ruff, mypy in strict mode, pytest and `make glue39`. They cover the schema, the landing reader, the manifest parser, the planting helper, the quality checks, the checksum decoder (with moto, no AWS account) and the license fields. The property tests use hypothesis. `make glue39` runs the shared module tests under Python 3.9, the version of the Glue Python shell job type, with uv. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict, pytest and `make glue39`. The checks run locally with `make all`. CI starts when the repository is public. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
+The checks today run ruff, mypy in strict mode, pytest and `make glue39`. They cover the schema, the landing reader, the manifest parser, the planting helper, the quality checks, the checksum decoder (with moto, no AWS account) and the license fields. The property tests use hypothesis. `make glue39` runs the shared module tests under Python 3.9, the version of the Glue Python shell job type, with uv. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict, pytest and `make glue39`. The same workflow runs on every push to main and every pull request. The checks also run locally with `make all`. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
 
 ## Usage notes
 
