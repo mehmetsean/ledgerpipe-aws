@@ -34,6 +34,14 @@ def test_single_part_upload(s3):
     )
 
 
+def test_single_part_head_has_no_composite_signs(s3):
+    s3.put_object(Bucket=BUCKET, Key="one", Body=b"abc", ChecksumAlgorithm="SHA256")
+    response = head(s3, "one")
+    assert "-" not in response["ETag"]
+    assert response.get("ChecksumType") in (None, "FULL_OBJECT")
+    assert sha256_hex(response)
+
+
 def test_multipart_upload_is_rejected(s3):
     made = s3.create_multipart_upload(
         Bucket=BUCKET, Key="many", ChecksumAlgorithm="SHA256"

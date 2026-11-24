@@ -13,9 +13,11 @@ Not affiliated with Amazon Web Services.
 1. Install: `make setup`
 2. Run the checks: `make all`
 
-The checks today run ruff, mypy in strict mode, pytest and `make glue39`. They cover the schema, the landing reader, the manifest parser, the planting helper, the checksum decoder (with moto, no AWS account) and the license fields. The property tests use hypothesis. `make glue39` runs the shared module tests under Python 3.9, the version of the Glue Python shell job type, with uv. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict, pytest and `make glue39`. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
+The checks today run ruff, mypy in strict mode, pytest and `make glue39`. They cover the schema, the landing reader, the manifest parser, the planting helper, the checksum decoder (with moto, no AWS account) and the license fields. The property tests use hypothesis. `make glue39` runs the shared module tests under Python 3.9, the version of the Glue Python shell job type, with uv. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict, pytest and `make glue39`. The checks run locally with `make all`. CI starts when the repository is public. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
 
 ## Usage notes
+
+`make glue39` needs uv and a network download of Python 3.9 the first time.
 
 Callers open files with `encoding="utf-8", newline=""`. Size caps are the caller's job: the manifest text (about 1 MB) and the number of rows.
 

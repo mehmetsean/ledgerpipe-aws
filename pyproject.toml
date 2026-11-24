@@ -41,7 +41,7 @@ packages = ["src/ledgerpipe"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=ledgerpipe --cov-report=term-missing"
+addopts = "--cov=ledgerpipe --cov-report=term-missing --cov-fail-under=100"
 
 [tool.ruff]
 target-version = "py39"
