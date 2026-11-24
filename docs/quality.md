@@ -1,0 +1,42 @@
+# Quality checks
+
+`ledgerpipe.quality.run_checks` takes the rows of each table and returns one `CheckResult` per check and table. `failed_rows` is the number of failing rows (for `entry_balanced` the number of failing entries). `sample_ids` holds up to five of the smallest failing keys, sorted, so the same input gives the same report. A table missing from the input gets one `table_present` result with `failed_rows` 1 and no other result. For `table_present` and `table_not_empty` the single sample is the table name. Samples longer than 80 characters are cut. A foreign key is not checked when its parent table is missing.
+
+`is_blocking` is true when any error-level result has `failed_rows` above zero. Warn-level results are reported and never block.
+
+The header check is not here. `landing.read_table` raises `LandingError` on a wrong header, so the rows given to `run_checks` already have the schema columns. A row without a schema column, or with a cell that is not text, raises `QualityError`. Memory grows with the number of distinct keys, because key sets are kept for the primary key, foreign key and entry checks.
+
+| Check | Severity | Applies to | Failed row is |
+| --- | --- | --- | --- |
+| `table_present` | error | every table | the missing table |
+| `table_not_empty` | error | every table | the empty table |
+| `primary_key_not_null` | error | every table | a row with an empty key column |
+| `primary_key_unique` | error | every table | a row whose key was seen before |
+| `foreign_key_resolves` | error | tables with foreign keys | a row whose key is not in the parent table |
+| `integer_cents_parse` | error | tables with integer columns | a row with a cell that is not an integer |
+| `amount_not_negative` | error | `journal_lines`, `ap_invoices`, `ap_payments`, `ar_invoices`, `ar_receipts` | a row with a negative cell |
+| `period_format` | error | `journal_lines` | a row whose `period` is not `YYYY-MM` |
+| `entry_balanced` | error | `journal_lines` | an entry whose debits differ from its credits |
+| `subledger_ties_to_entry` | error | `ap_invoices`, `ap_payments`, `ar_invoices`, `ar_receipts` | a row whose `amount_cents` differs from the sum of `debit_cents` of its entry |
+| `duplicate_payment` | warn | `ap_payments` | a payment with the same vendor, invoice and amount as an earlier one |
+
+`amount_not_negative` names its columns: `debit_cents` and `credit_cents` of `journal_lines`, and `amount_cents` of the four subledger tables. The `amount_cents` columns of `bank_transactions` and `reconciling_items` may be negative and are not checked. The seed 42 test asserts that a real bank amount is negative. `primary_key_not_null` tests for the empty string only, so a key of spaces passes.
+
+An integer cell has one to 18 digits with an optional minus sign. Anything else, including a longer number, an empty cell, a plus sign or a space, fails `integer_cents_parse` and counts as zero in the balance and tie sums, and `integer_cents_parse` blocks the batch anyway. A subledger row whose `je_id` is not in `journal_lines` fails `foreign_key_resolves` only, not the tie check.
+
+## Planted errors
+
+`planting.plant` plants unbalanced entries, orphan foreign keys, duplicate keys, bad periods and negative amounts. The checks find them as follows.
+
+- `entry_balanced` fails once per unbalanced entry.
+- `foreign_key_resolves` on `journal_lines` fails once per orphan line.
+- `primary_key_unique` on `customers` fails once per duplicated row.
+- `period_format` fails once per bad period.
+- `amount_not_negative` on `ap_invoices` fails once per negated invoice.
+- `subledger_ties_to_entry` fails on each negated invoice (its amount no longer equals the debit total) and on each subledger row that points at an unbalanced entry (the entry has one cent more in debits). The test counts these rows with its own code and compares.
+
+A synthbiz batch made with `--seed 42 --months 12 --size small` has no error-level failure, and `tests/test_quality.py` asserts it. It has `duplicate_payment` warnings. To see the labeled duplicates, run `python -m synthbiz generate --seed 42 --months 12 --size small --format csv --out DIR` and then `grep -c duplicate_payment DIR/labels.csv`.
+
+Check it: `make all` runs `tests/test_quality.py`.
+
+Decision support only. Not legal, tax, accounting or assurance advice, and no guarantee of compliance. The checks run on synthetic data.
