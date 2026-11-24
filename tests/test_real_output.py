@@ -3,8 +3,16 @@ import hashlib
 import pytest
 from synthbiz.cli import main
 
+from ledger_checks import (
+    bad_periods,
+    duplicate_keys,
+    negative_amounts,
+    orphan_accounts,
+    unbalanced_entries,
+)
 from ledgerpipe.landing import read_table
 from ledgerpipe.manifest import missing_files, parse_manifest
+from ledgerpipe.planting import Counts, plant
 from ledgerpipe.schema import TABLES
 
 
@@ -42,3 +50,31 @@ def test_manifest_matches_files_on_disk(batch):
     first = sorted(present)[0]
     del present[first]
     assert missing_files(m, present) == [first]
+
+
+def load(batch):
+    tables = {}
+    for table in TABLES:
+        with (batch / f"{table}.csv").open("r", encoding="utf-8", newline="") as f:
+            tables[table] = list(read_table(f, table))
+    return tables
+
+
+def test_planted_counts_on_real_output(batch):
+    tables = load(batch)
+    lines = tables["journal_lines"]
+    accounts = tables["chart_of_accounts"]
+    assert unbalanced_entries(lines) == []
+    assert orphan_accounts(lines, accounts) == []
+    assert bad_periods(lines) == []
+    assert duplicate_keys(tables["customers"], "customer_id") == []
+    assert negative_amounts(tables["ap_invoices"], "invoice_id") == []
+    counts = Counts(2, 3, 1, 2, 2)
+    out, planted = plant(tables, 42, counts)
+    lines = out["journal_lines"]
+    assert len(unbalanced_entries(lines)) == 2
+    assert len(orphan_accounts(lines, out["chart_of_accounts"])) == 3
+    assert len(duplicate_keys(out["customers"], "customer_id")) == 1
+    assert len(bad_periods(lines)) == 2
+    assert len(negative_amounts(out["ap_invoices"], "invoice_id")) == 2
+    assert list(planted.unbalanced) == unbalanced_entries(lines)

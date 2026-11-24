@@ -55,5 +55,4 @@ extra-standard-library = ["tomllib"]
 
 [tool.mypy]
 strict = true
-python_version = "3.9"
 files = ["src"]
