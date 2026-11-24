@@ -1,6 +1,6 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: early build. Only `schema.py` and its tests exist. Every other feature below is planned, not built.
+Status: early build. Built so far: `schema.py`, `landing.py` and `manifest.py`, with tests. Every other feature below is planned, not built.
 
 ## Problem
 
@@ -67,11 +67,11 @@ Each item is a design decision for planned behavior, not built behavior.
 
 ## Modules and typed public APIs (src/ledgerpipe/)
 
-Only `schema.py` is built. Every other module below is planned, not built.
+`schema.py`, `landing.py` and `manifest.py` are built. Every other module below is planned, not built.
 
 - `schema.py`: `TABLES: Mapping[str, TableSpec]`; `@dataclass(frozen=True) class TableSpec(name: str, columns: tuple[Column, ...], primary_key: tuple[str, ...], foreign_keys: Mapping[str, str])`; `def columns(table: str) -> list[str]`.
-- `landing.py`: `class LandingError(ValueError)`; `def read_table(stream: TextIO, table: str) -> Iterator[dict[str, str]]` (header must equal the spec; bad UTF-8, `csv.Error`, missing or extra columns raise `LandingError` with the table and line).
-- `manifest.py`: `@dataclass(frozen=True) class BatchManifest(batch_id: str, files: Mapping[str, str])`; `def parse_manifest(text: str) -> BatchManifest`; `def missing_files(m: BatchManifest, present: Mapping[str, str]) -> list[str]`.
+- `landing.py`: `class LandingError(ValueError)`; `def read_table(stream: TextIO, table: str) -> Iterator[dict[str, str]]` (header must equal the spec; bad UTF-8, `csv.Error`, missing or extra columns, wrong field counts, duplicate header names, a byte order mark and oversize fields raise `LandingError` with the table and line; an unknown table raises on the call; the caller opens the file with `encoding="utf-8", newline=""` and sets size caps).
+- `manifest.py`: `@dataclass(frozen=True) class BatchManifest(batch_id: str, files: Mapping[str, str])`; `def parse_manifest(text: str, batch_id: str) -> BatchManifest` (the synthbiz manifest has no batch id, so the caller passes the one from the upload prefix); `def missing_files(m: BatchManifest, present: Mapping[str, str]) -> list[str]` (sorted names that are absent or have a different SHA-256); `ManifestError(ValueError)` for bad JSON, duplicate keys, wrong shape, missing keys or a bad id, file name or digest. Echoed values in messages are cut to 80 characters.
 - `quality.py`: `@dataclass(frozen=True) class CheckResult(name: str, table: str, severity: Literal["error", "warn"], failed_rows: int, sample_ids: tuple[str, ...])`; `def run_checks(tables: Mapping[str, Iterable[Mapping[str, str]]]) -> list[CheckResult]`; `def is_blocking(results: Sequence[CheckResult]) -> bool`. Checks: header match, non-empty tables, primary key unique and not null, foreign keys resolve, integer cents parse and are not negative where the schema says so, `period` is `YYYY-MM`, every `je_id` has debits equal to credits, subledger amounts tie to their journal entry.
 - `transform.py`: `def cast_row(table: str, row: Mapping[str, str]) -> dict[str, object]`; `def write_parquet(table: str, rows: Iterable[Mapping[str, str]], out_dir: Path, partition_by: str | None = None) -> list[Path]`.
 - `glue_job.py`: `def main(argv: Sequence[str]) -> int` (thin wrapper: S3 paths in, `transform` calls, exit code).
@@ -87,7 +87,7 @@ N landing rows in total, E journal entries, K key values, P periods, I open invo
 
 ## Tests
 
-Every item in this section is planned, not built.
+The landing reader and manifest parser tests are built. Every other item in this section is planned, not built.
 
 - moto: S3 (landing, copy, rejected prefix), Glue catalog (create and get databases and tables, UpdateTable swap), Athena (workgroup create and get, `start_query_execution` call shape only), Step Functions (create and `start_execution`, duplicate execution name rejected, confirmed at build time), EventBridge (rule and target creation only).
 - Direct handler calls in pytest with sample S3 EventBridge event JSON and moto clients: complete batch starts one execution; missing file or bad hash starts none and names the file; repeated event starts nothing new.
@@ -97,7 +97,7 @@ Every item in this section is planned, not built.
 - ASL walk: every target state exists, every state is reachable, every Task has a Catch, every path ends in Succeed or Fail, no cycles; walks for pass, quality fail, Glue fail and Athena fail end in the expected state.
 - DuckDB proof: `sql/gold/*.sql` run in DuckDB over the Parquet from `transform.write_parquet`. Expected values come from an independent pure Python sum over the landing CSV and from a hand-derived five-entry fixture written next to the test. Each gold file also parses with sqlglot in the Trino dialect (a parse check only).
 - Terraform: `terraform fmt -check`, `terraform validate`, `terraform test` with `mock_provider "aws"` and `command = plan` (assert public access blocks, KMS encryption, versioning, workgroup enforcement, the lifecycle rule filters (none expires a current batch prefix), IAM `statement` input blocks without `*` actions (asserted on the inputs, because the rendered JSON is a mock string under `mock_provider`), EventBridge pattern on `manifest.json`), tflint with the AWS ruleset pinned, checkov with `--skip-download`; every skipped check is listed in `.checkov.yaml` with a reason.
-- Property tests (hypothesis): random balanced entries pass; changing one line by one cent fails exactly that `je_id`; duplicated primary keys are counted exactly; `read_table` round-trips any field text (commas, quotes, newlines, non-ASCII) written by `csv.writer`; malformed input (bad UTF-8, short rows, wrong header) raises `LandingError` and nothing else; `cast_row` then Parquet then read back equals the input.
+- Property tests (hypothesis): random balanced entries pass; changing one line by one cent fails exactly that `je_id`; duplicated primary keys are counted exactly; `read_table` round-trips any field text (commas, quotes, newlines, non-ASCII) written by `csv.writer` (built); malformed input (bad UTF-8, short rows, wrong header) raises `LandingError` and nothing else (built); `cast_row` then Parquet then read back equals the input.
 - Planted problems: run the checks on synthbiz output with anomalies on; each error-level check that targets a labeled anomaly type is planned to flag rows, asserted with a row count above zero.
 - Regression: golden counts per table for one seed, with hand-derived totals beside them; cost estimate on a fixed `RunUsage` against a hand-computed value.
 - Coverage target: 90 percent lines for `src/`.
@@ -130,7 +130,7 @@ The README is planned to say which checks ran locally. One workflow, `ci.yml`, i
 ## Planned module order
 
 1. Scaffold, pins, schema from synthbiz.
-2. Landing reader and manifest, with property tests.
+2. Landing reader and manifest, with property tests (built).
 3. Quality checks, with property tests and planted problems.
 4. Transform to Parquet and the DuckDB gold proof.
 5. Cost estimate and prices file.
@@ -149,7 +149,7 @@ See docs/adr.
 
 ## Repo layout
 
-Target layout. Only `src/ledgerpipe/schema.py` and its tests exist today.
+Target layout. Only `schema.py`, `landing.py`, `manifest.py` and their tests exist today.
 
 ```
 dags/                  ledgerpipe_run.py (Airflow, not deployed)

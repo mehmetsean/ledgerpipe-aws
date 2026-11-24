@@ -12,14 +12,19 @@ A reader who wants a tested, least privilege AWS layout for ledger data, with ac
 - Lambda code is planned to use the standard library only.
 - Every claim has a check a reader can run.
 
-## Planned module boundaries
+## Module boundaries
 
 - `ledgerpipe.schema`: table and column specs copied from synthbiz. Exists today.
-- `ledgerpipe.landing`, `manifest`, `quality`: read the landed CSV, check the batch, run accounting checks.
+- `ledgerpipe.landing`, `manifest`: exist today. `landing` reads one landed CSV table and raises `LandingError` on a bad header, a bad row, bad UTF-8 or a csv error. `manifest` parses the synthbiz `manifest.json` file list and compares it with the files present.
+- `ledgerpipe.quality`: planned. Runs the accounting checks.
 - `ledgerpipe.transform`, `glue_job`: cast rows and write Parquet.
 - `ledgerpipe.handlers`: the three Lambda functions.
 - `ledgerpipe.asl`: load and walk the state machine definition.
 - `ledgerpipe.cost`: itemized cost estimate from a dated price file.
+
+## Caller duties
+
+Callers open files with `encoding="utf-8", newline=""`. Size caps are the caller's job: the manifest text (about 1 MB) and the number of rows.
 
 ## Options and choice
 
