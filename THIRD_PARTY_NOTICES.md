@@ -10,7 +10,7 @@ This list names direct dev dependencies only. Packages they pull in keep their o
 - moto: Apache-2.0 (dev dependency, fakes S3 in the checksum tests)
 - boto3: Apache-2.0 (dev dependency, the S3 client the checksum tests call; botocore comes with it under the same license)
 
-The `glue39` dependency group (Python 3.9 check only) pins every package it installs. License names are read from installed metadata with `.venv39/bin/python -c "from importlib.metadata import metadata; print(metadata('attrs')['License-Expression'])"` after `make glue39`; some packages carry the name only in a classifier.
+The `glue39` dependency group (Python 3.9 check only) pins every package it installs. Check: run `make glue39`, then `.venv39/bin/python scripts/list_licenses.py glue39`, which prints the license expression, the license field and the license classifiers of each package.
 
 - pytest 8.4.2: MIT
 - hypothesis 6.141.1: MPL-2.0
