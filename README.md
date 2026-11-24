@@ -1,6 +1,6 @@
 # ledgerpipe-aws
 
-Status: early build. Built so far: the table schema copied from synthbiz, with tests that compare it with synthbiz and with generated CSV headers. The pipeline, the Terraform and the handlers are not built yet. The planned design is in [docs/spec.md](docs/spec.md) and [docs/design.md](docs/design.md).
+Status: early build. Built so far: the table schema copied from synthbiz, the landing CSV reader and the batch manifest parser, with unit and property tests, and a test that reads real synthbiz output. The quality checks, the pipeline, the Terraform and the handlers are not built yet. The planned design is in [docs/spec.md](docs/spec.md) and [docs/design.md](docs/design.md).
 
 ledgerpipe-aws is planned to be a small, checkable AWS pipeline for synthetic ledger data: S3, Glue, Athena, Lambda, EventBridge and Step Functions, described in Terraform, with plain Python for the logic. Every claim is planned to have a check that runs on this machine with no AWS account.
 
@@ -13,7 +13,7 @@ Not affiliated with Amazon Web Services.
 1. Install: `make setup`
 2. Run the checks: `make all`
 
-The checks today run ruff, mypy in strict mode and pytest. They cover the schema and the license fields. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict and pytest. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
+The checks today run ruff, mypy in strict mode and pytest. They cover the schema, the landing reader, the manifest parser and the license fields. The property tests use hypothesis. The workflow in `.github/workflows/ci.yml` runs ruff, ruff format, mypy strict and pytest. The full check list in docs/spec.md is planned. The dev install pulls synthbiz from GitHub, so it needs network access.
 
 ## Limits
 

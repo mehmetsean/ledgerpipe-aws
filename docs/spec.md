@@ -1,6 +1,6 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: early build. Only `schema.py` and its tests exist. Every other feature below is planned, not built.
+Status: early build. Built so far: `schema.py`, `landing.py` and `manifest.py`, with tests. Every other feature below is planned, not built.
 
 ## Problem
 
@@ -70,8 +70,8 @@ Each item is a design decision for planned behavior, not built behavior.
 Only `schema.py` is built. Every other module below is planned, not built.
 
 - `schema.py`: `TABLES: Mapping[str, TableSpec]`; `@dataclass(frozen=True) class TableSpec(name: str, columns: tuple[Column, ...], primary_key: tuple[str, ...], foreign_keys: Mapping[str, str])`; `def columns(table: str) -> list[str]`.
-- `landing.py`: `class LandingError(ValueError)`; `def read_table(stream: TextIO, table: str) -> Iterator[dict[str, str]]` (header must equal the spec; bad UTF-8, `csv.Error`, missing or extra columns raise `LandingError` with the table and line).
-- `manifest.py`: `@dataclass(frozen=True) class BatchManifest(batch_id: str, files: Mapping[str, str])`; `def parse_manifest(text: str) -> BatchManifest`; `def missing_files(m: BatchManifest, present: Mapping[str, str]) -> list[str]`.
+- `landing.py`: `class LandingError(ValueError)`; `def read_table(stream: TextIO, table: str) -> Iterator[dict[str, str]]` (header must equal the spec; bad UTF-8, `csv.Error`, missing or extra columns, wrong field counts raise `LandingError` with the table and line; the caller opens the file with `encoding="utf-8", newline=""`).
+- `manifest.py`: `@dataclass(frozen=True) class BatchManifest(batch_id: str, files: Mapping[str, str])`; `def parse_manifest(text: str, batch_id: str) -> BatchManifest` (the synthbiz manifest has no batch id, so the caller passes the one from the upload prefix); `def missing_files(m: BatchManifest, present: Mapping[str, str]) -> list[str]` (sorted names that are absent or have a different SHA-256); `ManifestError(ValueError)` for bad JSON, wrong shape, missing keys or a bad id or digest.
 - `quality.py`: `@dataclass(frozen=True) class CheckResult(name: str, table: str, severity: Literal["error", "warn"], failed_rows: int, sample_ids: tuple[str, ...])`; `def run_checks(tables: Mapping[str, Iterable[Mapping[str, str]]]) -> list[CheckResult]`; `def is_blocking(results: Sequence[CheckResult]) -> bool`. Checks: header match, non-empty tables, primary key unique and not null, foreign keys resolve, integer cents parse and are not negative where the schema says so, `period` is `YYYY-MM`, every `je_id` has debits equal to credits, subledger amounts tie to their journal entry.
 - `transform.py`: `def cast_row(table: str, row: Mapping[str, str]) -> dict[str, object]`; `def write_parquet(table: str, rows: Iterable[Mapping[str, str]], out_dir: Path, partition_by: str | None = None) -> list[Path]`.
 - `glue_job.py`: `def main(argv: Sequence[str]) -> int` (thin wrapper: S3 paths in, `transform` calls, exit code).
