@@ -1,6 +1,6 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: early build. Built so far: `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
+Status: early build. Built so far: the three handlers (tested with moto only), `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
 
 ## Problem
 
@@ -22,7 +22,7 @@ ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. P
    - Glue job `ledgerpipe-transform` (Python shell type, Python 3.9): bronze CSV to silver Parquet.
    - Athena workgroup `ledgerpipe` with enforced settings, encrypted result location and a bytes-scanned cutoff per query.
    - Airflow DAG file `dags/ledgerpipe_run.py` (not deployed; it calls the same Python functions as the Lambdas and Glue job and is tested offline, see Tests).
-   - Lambda functions: `on_landing` (trigger), `quality_gate`, `run_report`. Stdlib only, zipped with the archive provider.
+   - Lambda functions: `on_landing` (trigger), `quality_gate`, `run_report`. Standard library plus boto3 and botocore, zipped with the archive provider. Whether the package ships its own boto3 or relies on the runtime copy is not decided.
    - EventBridge: S3 EventBridge notifications on `landing`; one rule matching `manifest.json` object creation, target `on_landing`.
    - Step Functions state machine `ledgerpipe-run` (ASL JSON from a template file).
    - IAM: one role per function, job and state machine; policies built with `aws_iam_policy_document`, naming exact bucket prefixes, table ARNs and function ARNs. No `*` action and no `*` resource except where an AWS API accepts no resource ARN; each such case is listed with a reason in docs/iam.md.
@@ -148,7 +148,7 @@ One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest an
 3. Quality checks, with property tests and planted problems (built).
 4. Transform to Parquet and the DuckDB gold proof (built).
 5. Cost estimate and prices file (built).
-6. Handlers with moto.
+6. Handlers with moto (built).
 7. ASL file, walker and Airflow DAG.
 8. Terraform storage, catalog and Athena, with terraform test.
 9. Terraform compute, orchestration and IAM, with terraform test.

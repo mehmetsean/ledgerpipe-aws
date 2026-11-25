@@ -9,7 +9,7 @@ A reader who wants a tested, least privilege AWS layout for ledger data, with ac
 ## Constraints
 
 - No AWS account, no cloud spend, no paid tool.
-- Lambda code is planned to use the standard library only.
+- Handlers use the standard library plus boto3 and botocore. Whether the Lambda package ships them or relies on the runtime copy is not decided.
 - Every claim has a check a reader can run.
 
 ## Module boundaries
@@ -22,9 +22,14 @@ A reader who wants a tested, least privilege AWS layout for ledger data, with ac
 - `ledgerpipe.transform`: exists today. Casts one CSV row to typed values and writes Parquet, with an optional partition column. Memory grows with the number of rows, because rows are grouped before writing.
 - `sql/gold`: exists today. Seven view files that run in DuckDB over the silver Parquet in the tests and parse with sqlglot in the Trino dialect.
 - `ledgerpipe.glue_job`: planned. A thin wrapper that calls `transform`.
-- `ledgerpipe.handlers`: planned. The three Lambda functions.
 - `ledgerpipe.asl`: planned. Load and walk the state machine definition.
 - `ledgerpipe.cost`: exists today. Itemized cost estimate from a dated price file `prices.toml`, in `Decimal`. It applies the Athena per-query minimum and the Glue minimum billed duration, and shows the KMS key apart as a fixed monthly item. Output is labeled an estimate. See [cost.md](cost.md).
+
+- `ledgerpipe.handlers`: exist today, tested with moto only, never run on real AWS. Each module has `handler(event, context)` with `TypedDict` shapes, and `handlers.clients.get_client` returns a boto3 client (tests put moto clients in `OVERRIDES`).
+  - `on_landing` reads the manifest of a `batches/<batch_id>/manifest.json` event, calls HEAD on each listed file, turns `ChecksumSHA256` into hex with `checksum.sha256_hex` and compares with `manifest.missing_files`. A missing file, a wrong hash or a missing or multipart checksum is named in `problems` and nothing starts. Otherwise it starts the execution `batch-<batch_id>-<first 12 hex of the manifest sha256>`. It describes that execution first and returns `duplicate` if it exists, and it also treats `ExecutionAlreadyExists` as `duplicate`. Two events at the same moment can both pass the describe step, and then Step Functions decides. moto returns the first execution again for the same name and input, so the describe step is what makes the repeat visible in the tests; what real Step Functions does for a repeated start was not checked. Needs `states:DescribeExecution` next to `states:StartExecution` when the IAM policy is written. Reads at most 1 MB of manifest.
+  - `quality_gate` lists the batch prefix, streams each table CSV through `landing.read_table` into `quality.run_checks` and writes `runs/<batch_id>/quality.json` to the report bucket. When an error-level check fails, or a table cannot be read (`error` holds the reason and the counts are zero), it copies the batch to `rejected/<batch_id>/` in the landing bucket and returns `passed` false. Rows are read as a stream; memory grows with the distinct keys, as in `quality`.
+  - `run_report` checks the event (status, counts, ISO times with a zone, finish not before start) and writes `runs/<batch_id>/report.json`. It does not write the cost estimate yet.
+  - Bad events raise `HandlerError` and nothing else; AWS errors other than a missing object pass through. Lambda environment: `STATE_MACHINE_ARN` and `LAKE_BUCKET` for `on_landing`.
 
 ## Gold SQL
 

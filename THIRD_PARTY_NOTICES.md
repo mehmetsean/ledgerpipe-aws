@@ -7,7 +7,9 @@ This list names direct dev dependencies only. Packages they pull in keep their o
 - ruff: MIT
 - mypy: MIT
 - hypothesis: MPL-2.0 (dev dependency, used by the property tests)
-- moto: Apache-2.0 (dev dependency, fakes S3 in the checksum tests)
+- moto: Apache-2.0 (dev dependency, fakes S3 and Step Functions in the checksum and handler tests; installed with the s3 and stepfunctions extras)
+- antlr4-python3-runtime: BSD (pulled in by moto's stepfunctions extra; the package metadata License field says BSD)
+- jsonpath-ng: Apache-2.0 (pulled in by moto's stepfunctions extra)
 - boto3: Apache-2.0 (dev dependency, the S3 client the checksum tests call; botocore comes with it under the same license)
 - pyarrow: Apache-2.0 (dev dependency, writes and reads the Parquet files in the transform tests)
 - duckdb: MIT (dev dependency, runs the gold view SQL in the tests; the name comes from the package classifier, not the license field)
