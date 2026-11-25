@@ -29,6 +29,10 @@ The `glue39` dependency group (Python 3.9 check only) pins every package it inst
 - tomli 2.5.0: MIT
 - typing-extensions 4.16.0: PSF-2.0
 
+The `airflow` dependency group (only the offline DAG check, `make airflow-check`, not part of `dev`) pins one package. Airflow installs many more packages with their own licenses, and they are not listed here, because they are pinned by the Airflow constraints file and not by this repo. Check: run `make airflow-check`, then run `scripts/list_licenses.py airflow` with the Python of the environment it made. It prints the license expression of the pinned package.
+
+- apache-airflow 3.4.0: Apache-2.0 (also read from installed metadata: apache-airflow-providers-standard 1.21.0 and apache-airflow-task-sdk 1.4.0, both Apache-2.0, installed with it)
+
 Check the license names: `.venv/bin/python scripts/list_licenses.py`.
 
 hatchling is the build backend and is not installed in the check environment. Its license is MIT. Check: `gh api repos/pypa/hatch/license --jq .license.spdx_id`.

@@ -33,6 +33,14 @@ def test_runtime_dependencies_are_empty():
     assert data["project"]["dependencies"] == []
 
 
+def test_airflow_group_is_one_exact_pin():
+    group = tomllib.loads(read("pyproject.toml"))["dependency-groups"]["airflow"]
+    assert group == ["apache-airflow==3.4.0"]
+    assert "airflow" not in " ".join(
+        tomllib.loads(read("pyproject.toml"))["project"]["optional-dependencies"]["dev"]
+    )
+
+
 def test_glue39_pins_are_exact():
     group = tomllib.loads(read("pyproject.toml"))["dependency-groups"]["glue39"]
     assert len(group) >= 11
