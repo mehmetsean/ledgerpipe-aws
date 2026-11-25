@@ -28,6 +28,11 @@ dev = [
 ]
 
 [dependency-groups]
+airflow = [
+    "apache-airflow==3.4.0",
+    "pytest==9.2.0",
+    "boto3==1.43.117",
+]
 glue39 = [
     "pytest==8.4.2",
     "hypothesis==6.141.1",

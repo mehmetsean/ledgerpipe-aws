@@ -33,6 +33,41 @@ def test_runtime_dependencies_are_empty():
     assert data["project"]["dependencies"] == []
 
 
+def test_airflow_group_pins_are_exact_and_not_in_dev():
+    data = tomllib.loads(read("pyproject.toml"))
+    group = data["dependency-groups"]["airflow"]
+    names = []
+    for pin in group:
+        found = re.fullmatch(r"([A-Za-z0-9_.-]+)==([0-9][0-9A-Za-z.]*)", pin)
+        assert found, pin
+        names.append(found.group(1))
+    assert names == ["apache-airflow", "pytest", "boto3"]
+    dev = " ".join(data["project"]["optional-dependencies"]["dev"])
+    assert "airflow" not in dev
+
+
+def test_makefile_constraints_tag_matches_the_airflow_pin():
+    group = tomllib.loads(read("pyproject.toml"))["dependency-groups"]["airflow"]
+    version = group[0].split("==")[1]
+    url = re.search(r"AIRFLOW_CONSTRAINTS = (\S+)", read("Makefile"))
+    assert url
+    assert f"/constraints-{version}/constraints-3.12.txt" in url.group(1)
+    assert url.group(1).startswith("https://raw.githubusercontent.com/apache/airflow/")
+
+
+def test_makefile_names_no_machine_variable():
+    assert "TZ_SCRATCH" not in read("Makefile")
+    assert "AIRFLOW_VENV ?= .venv-airflow" in read("Makefile")
+
+
+def test_public_files_name_no_machine_variable():
+    for name in ("README.md", "docs/orchestration.md", "docs/spec.md"):
+        assert "TZ_SCRATCH" not in read(name), name
+    for path in (ROOT / "tests").glob("*.py"):
+        if path.name != "test_scaffold.py":
+            assert "TZ_SCRATCH" not in path.read_text(encoding="utf-8"), path.name
+
+
 def test_glue39_pins_are_exact():
     group = tomllib.loads(read("pyproject.toml"))["dependency-groups"]["glue39"]
     assert len(group) >= 11

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- State machine file, ASL loader, checker and walker (`asl.py`), step helpers (`steps.py`), the Airflow DAG file and `docs/orchestration.md`. The loader fills placeholders in one pass, escapes text values as JSON, reads the file without following links and limits it to 1 MiB. The walker enters Map item processors and follows the first matching Catch rule. The DAG test runs with `make airflow-check`.
+
 - Lambda handlers `on_landing`, `quality_gate` and `run_report` with a client factory, tested with moto S3 and Step Functions (never run on real AWS). moto is now pinned with the `stepfunctions` extra.
 - Cost checks: negative zero, whitespace in the source address and a non-date `today` argument give a `CostError`.
 - Cost estimate (`ledgerpipe.cost`) and the dated price file `prices.toml`, with a loader that reports bad files as `CostError`, and `docs/cost.md`.
