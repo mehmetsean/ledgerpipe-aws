@@ -7,12 +7,13 @@ Machine: macOS-27.2.1-arm64-arm-64bit, 10 cores, Python 3.12.13, pandas 3.1.1, p
 
 ## Bytes scanned
 
-Bytes come from Parquet metadata (compressed column chunks, no footers).
-Athena's own accounting may differ. Parquet is written by `write_parquet` with
-default compression, `journal_lines` partitioned by `period`. "Parquet columns"
-reads only the columns the view uses, in every period. "Parquet one period" also
-reads one period folder of `journal_lines` (the last month in the data). The
-`period` column is in the folder name, so it costs no bytes. Seed 42.
+Bytes come from Parquet metadata (compressed column chunks). Footers are
+not counted, so the Parquet numbers are a lower bound. Athena's own accounting
+may differ. Parquet is written by `write_parquet` with default compression,
+`journal_lines` partitioned by `period`. "Parquet columns" reads only the columns
+the view uses, in every period. "Parquet one period" also reads one period folder
+of `journal_lines` (the last month in the data). The `period` column is in the
+folder name, so it costs no bytes. Seed 42.
 
 ### small, 12 months
 
@@ -93,7 +94,8 @@ cost driver. Results are asserted equal before any number is written, on the dat
 and on a copy with planted errors. Time is the median of 5 runs. Memory is
 the tracemalloc peak of one run, in bytes. pandas reads every column as Python
 text (dtype object) so that tracemalloc sees it, and holds all tables at once.
-The stream keeps only the key sets and entry totals.
+The stream keeps only the key sets and entry totals. tracemalloc may not see
+every buffer of the pandas C parser, so the pandas peak could be understated.
 
 | Size | Months | Stream s | Pandas s | Stream peak | Pandas peak |
 | --- | ---: | ---: | ---: | ---: | ---: |

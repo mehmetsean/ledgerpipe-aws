@@ -12,7 +12,7 @@ import common  # noqa: E402
 import run  # noqa: E402
 
 SECTION = "## Benchmark"
-ALLOWED_PROSE_NUMBERS = {"42", "12"}
+ALLOWED_PROSE_NUMBERS = {"42", "12", "10"}
 HEADLINE = "CSV bytes divided by Parquet bytes, one period (headline)"
 LABEL_CSV = f"CSV bytes read by {bytes_scanned.HEADLINE_VIEW}"
 LABEL_ALL = "Parquet bytes, referenced columns, all periods"

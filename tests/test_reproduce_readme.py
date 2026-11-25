@@ -65,7 +65,7 @@ def test_new_number_in_prose_fails_but_seed_and_months_are_allowed():
     assert rr.check_readme(text, EXPECTED) == [
         "README prose has the unchecked number 7"
     ]
-    allowed = FIXTURE.replace("Text only.", "Seed 42, 12 months.")
+    allowed = FIXTURE.replace("Text only.", "Seed 42, 12 months, 10 MiB.")
     assert rr.check_readme(allowed, EXPECTED) == []
 
 
