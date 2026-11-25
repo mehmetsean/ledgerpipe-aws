@@ -1,6 +1,6 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: early build. Built so far: `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py` and `transform.py`, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
+Status: early build. Built so far: `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
 
 ## Problem
 
@@ -78,7 +78,7 @@ Each item is a design decision for planned behavior, not built behavior.
 
 ## Modules and typed public APIs (src/ledgerpipe/)
 
-`schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py` and `transform.py` are built. Every other module below is planned, not built. The tests of `landing`, `manifest`, `planting` and `checksum` (not the moto and synthbiz tests) run under Python 3.9 with `make glue39`; `schema` is imported by the landing tests.
+`schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` are built. Every other module below is planned, not built. The tests of `landing`, `manifest`, `planting` and `checksum` (not the moto and synthbiz tests) run under Python 3.9 with `make glue39`; `schema` is imported by the landing tests.
 
 - `schema.py`: `TABLES: Mapping[str, TableSpec]`; `@dataclass(frozen=True) class TableSpec(name: str, columns: tuple[Column, ...], primary_key: tuple[str, ...], foreign_keys: Mapping[str, str])`; `def columns(table: str) -> list[str]`.
 - `landing.py`: `class LandingError(ValueError)`; `def read_table(stream: TextIO, table: str) -> Iterator[dict[str, str]]` (header must equal the spec; bad UTF-8, `csv.Error`, missing or extra columns, wrong field counts, duplicate header names, a byte order mark and oversize fields raise `LandingError` with the table and line; an unknown table raises on the call; the caller opens the file with `encoding="utf-8", newline=""` and sets size caps).
@@ -90,7 +90,7 @@ Each item is a design decision for planned behavior, not built behavior.
 - `glue_job.py`: `def main(argv: Sequence[str]) -> int` (thin wrapper: S3 paths in, `transform` calls, exit code).
 - `handlers/on_landing.py`, `handlers/quality_gate.py`, `handlers/run_report.py`: each `def handler(event: Mapping[str, Any], context: object) -> dict[str, Any]`, with input and output shapes as `TypedDict`s; boto3 clients passed in through a small factory so tests inject moto clients.
 - `asl.py`: `def load_definition(path: Path, subs: Mapping[str, str]) -> dict[str, Any]`; `def validate(defn: Mapping[str, Any]) -> list[str]`; `def walk(defn: Mapping[str, Any], outcomes: Mapping[str, str]) -> list[str]` (returns the visited state names for a given set of task outcomes).
-- `cost.py`: `@dataclass(frozen=True) class Prices` (loaded from `prices.toml`, each line with source URL, region and date); `@dataclass(frozen=True) class RunUsage(lambda_gb_seconds: Decimal, lambda_requests: int, sfn_transitions: int, glue_dpu_seconds: Decimal, athena_bytes: Sequence[int], s3_puts: int, s3_gets: int)`; `def estimate(usage: RunUsage, prices: Prices) -> CostEstimate` (itemized, `Decimal`, applies per-query minimum bytes and minimum billed durations as listed in `prices.toml`).
+- `cost.py` (built): frozen dataclasses `PriceLine` (price, per, minimum, round_to, source URL, region, date read, note), `Prices` (eight lines loaded from `prices.toml` by `load_prices`), `RunUsage(lambda_gb_seconds: Decimal, lambda_requests: int, sfn_transitions: int, glue_dpu_seconds: Decimal, athena_bytes: Sequence[int], s3_puts: int, s3_gets: int)`, `CostItem` and `CostEstimate`; `def estimate(usage: RunUsage, prices: Prices) -> CostEstimate` (itemized, `Decimal`, applies the per-query minimum bytes and the minimum billed Glue duration listed in `prices.toml`, with the KMS key in `fixed_monthly`). Bad files raise `CostError`.
 
 ## Algorithm complexity
 
@@ -147,7 +147,7 @@ One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest an
 2. Landing reader and manifest, with property tests, the planting helper and the checksum decoder (built).
 3. Quality checks, with property tests and planted problems (built).
 4. Transform to Parquet and the DuckDB gold proof (built).
-5. Cost estimate and prices file.
+5. Cost estimate and prices file (built).
 6. Handlers with moto.
 7. ASL file, walker and Airflow DAG.
 8. Terraform storage, catalog and Athena, with terraform test.
@@ -191,7 +191,8 @@ Limits that name a test or check describe planned work, not built work.
 - The moto S3 checksum test cannot show how real S3 marks a composite checksum: moto returns no `ChecksumType` and no `-N` suffix on the checksum for a multipart object, so the test relies on the `-N` suffix of the ETag, and `sha256_hex` also checks the other two signs. Real S3 is not called.
 - S3 to EventBridge delivery is not tested; handlers get sample event JSON.
 - Terraform mock providers return fake values; a passing plan does not prove apply works or that IAM allows every call at runtime. No IAM policy simulation is done.
-- Cost figures are estimates from a dated price file and local usage, not a bill.
+- Cost figures are estimates from a dated price file and local usage, not a bill. The prices marked "check source" in `prices.toml` were not confirmed on the page, and the Glue minimum assumes one DPU.
+- `cost.py` needs Python 3.11 or newer (`tomllib`), so it is not part of the Python 3.9 check.
 - The tests listed above run under Python 3.9 and 3.12 only. The Glue job itself, pyarrow on Python shell 3.9 and the zip in `--extra-py-files` are not run anywhere.
 - Lambda size and time limits are planned to be checked only against local batch sizes.
 

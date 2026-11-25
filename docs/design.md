@@ -24,7 +24,7 @@ A reader who wants a tested, least privilege AWS layout for ledger data, with ac
 - `ledgerpipe.glue_job`: planned. A thin wrapper that calls `transform`.
 - `ledgerpipe.handlers`: planned. The three Lambda functions.
 - `ledgerpipe.asl`: planned. Load and walk the state machine definition.
-- `ledgerpipe.cost`: planned. Itemized cost estimate from a dated price file.
+- `ledgerpipe.cost`: exists today. Itemized cost estimate from a dated price file `prices.toml`, in `Decimal`. It applies the Athena per-query minimum and the Glue minimum billed duration, and shows the KMS key apart as a fixed monthly item. Output is labeled an estimate. See [cost.md](cost.md).
 
 ## Gold SQL
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Cost estimate (`ledgerpipe.cost`) and the dated price file `prices.toml`, with a loader that reports bad files as `CostError`, and `docs/cost.md`.
 - Spec: aging bucket names, superseded tagging scope, CI text. Pinned the whole `glue39` group.
 - Python 3.9 check for the shared modules (`make glue39`), spec fixes for rollback, quarantine, gold views and checksums.
 - Transform from CSV rows to Parquet (`cast_row`, `write_parquet`) and the seven gold view files in `sql/gold`, with DuckDB and sqlglot tests. `cast_row` rejects empty money and date cells, and `write_parquet` rejects a non-empty output folder and partition values that differ only by case. pyarrow, duckdb and sqlglot are pinned dev dependencies.
