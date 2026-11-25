@@ -295,6 +295,10 @@ def _plain(value: Decimal) -> str:
     return f"{value.normalize():f}"
 
 
+def _quantity(value: Decimal) -> Decimal:
+    return Decimal(_plain(value))
+
+
 class Run:
     def __init__(self, aws: Aws, work: Path, batch_id: str) -> None:
         self.aws = aws
@@ -356,11 +360,12 @@ class Run:
         calls = self.aws.calls
         gets = sum(calls[name] for name in GET_CLASS)
         return cost.RunUsage(
-            lambda_gb_seconds=gb_seconds / 1024,
+            lambda_gb_seconds=_quantity(gb_seconds / 1024),
             lambda_requests=1 + sum(1 for state in path if state in LAMBDA_STATES),
             sfn_transitions=len(path) - inner + inner * queries,
-            glue_dpu_seconds=Decimal(_seconds(self.seconds.get("Transform", 0.0)))
-            * GLUE_DPU,
+            glue_dpu_seconds=_quantity(
+                Decimal(_seconds(self.seconds.get("Transform", 0.0))) * GLUE_DPU
+            ),
             glue_capacity_dpu=GLUE_DPU,
             athena_bytes=[],
             s3_puts=sum(calls.values()) - gets,

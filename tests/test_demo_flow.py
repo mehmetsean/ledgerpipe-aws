@@ -2,10 +2,13 @@ import csv
 import json
 import os
 import re
+from collections import Counter
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
+from asl_helpers import real_definition
 from conftest import exact
 from demo_helpers import ROOT, flow, report
 from ledgerpipe import cost, quality
@@ -186,6 +189,18 @@ def test_accepted_usage_amounts_come_from_seconds(accepted):
         + seconds["CopyToBronze"] * 256
         + seconds["SwapSilver"] * 256
     ) / Decimal(1024)
+
+
+def test_round_usage_amounts_print_the_same_in_a_direct_estimate():
+    run = flow.Run.__new__(flow.Run)
+    run.defn = real_definition()
+    run.outcomes = {}
+    run.landing_seconds = 0.4
+    run.seconds = {"Transform": 160.0}
+    run.aws = SimpleNamespace(calls=Counter())
+    usage = run.measure()
+    assert str(usage.lambda_gb_seconds) == "0.1"
+    assert str(usage.glue_dpu_seconds) == "10"
 
 
 def test_view_creation_is_ddl_and_is_not_billed(accepted):
