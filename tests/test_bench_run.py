@@ -89,6 +89,29 @@ def test_planted_errors_give_equal_results(folder, seed, numbers):
     assert ("period_format" in failed) == (numbers[3] > 0)
 
 
+@pytest.mark.parametrize(
+    "bad", ["", "2025-02-30", "2025-1-5", "20250105", "0000-01-01", "9999-12-31"]
+)
+def test_both_agree_on_odd_dates_and_two_sided_lines(folder, tmp_path, bad):
+    tables = common.read_all(folder)
+    for name, column in (
+        ("journal_lines", "posting_date"),
+        ("ap_invoices", "due_date"),
+        ("bank_transactions", "bank_date"),
+    ):
+        tables[name][0][column] = bad
+    tables["journal_lines"][1]["debit_cents"] = "7"
+    tables["journal_lines"][1]["credit_cents"] = "7"
+    out = common.write_all(tables, tmp_path / "dates")
+    results = pandas_baseline.pandas_checks(out)
+    run.assert_equal(run.stream_checks(out), results)
+    wrong = 0 if bad == "9999-12-31" else 1
+    assert by_name(results, "date_parse", "journal_lines").failed_rows == wrong
+    optional = 0 if bad in ("", "9999-12-31") else 1
+    assert by_name(results, "date_parse", "bank_transactions").failed_rows == optional
+    assert by_name(results, "line_one_sided", "journal_lines").failed_rows == 1
+
+
 def test_assert_equal_fails_on_any_difference(folder):
     good = run.stream_checks(folder)
     run.assert_equal(good, list(good))

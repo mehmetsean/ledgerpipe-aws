@@ -36,7 +36,7 @@ round_to = "1"
 source = "https://aws.amazon.com/glue/pricing/"
 region = "us-east-1"
 date_read = "2026-11-25"
-note = "price per DPU-hour and 1 minute minimum read on page; minimum assumes 1 DPU"
+note = "price per DPU-hour and 1 minute minimum read on page; minimum is in seconds and is multiplied by the job capacity"
 
 [athena_scan]
 price = "5.00"

@@ -11,24 +11,16 @@ here has run on a real AWS account.
 Status: first version, not released. Every step of the build plan in
 [docs/spec.md](docs/spec.md) is built. Items that spec marks as planned are not built. Built:
 
-- Python modules: the table schema copied from synthbiz, the landing CSV reader, the batch
-  manifest parser, the quality checks, a seeded helper that plants quality errors into a batch,
-  a decoder for the S3 SHA-256 checksum, the transform to Parquet, and the cost estimate with
-  its dated price file `prices.toml` (see [docs/cost.md](docs/cost.md)).
-- The five Lambda handlers (`on_landing`, `quality_gate`, `run_report`, `copy_to_bronze`,
-  `swap_silver`) and the Glue job script `src/ledgerpipe/glue_job.py`, tested with moto and with
-  a small Glue fake that checks every call against the botocore model.
-- Seven gold view files in `sql/gold`, run in DuckDB over the silver Parquet files.
-- The state machine file `infra/statemachine/ledgerpipe-run.asl.json.tftpl` with the checker and
-  walker `asl.py`, and the Airflow DAG file `dags/ledgerpipe_run.py` (see
-  [docs/orchestration.md](docs/orchestration.md)).
-- The Terraform under `infra/`, with `terraform test`, tflint, checkov and a pin check (see
-  [docs/iam.md](docs/iam.md) and [docs/checks.md](docs/checks.md)), and a guard script for the
-  terraform runs, `scripts/tf_guard.py`.
-- A benchmark of the quality checks and of bytes scanned, with `scripts/reproduce_readme.py`
-  (see [docs/benchmark.md](docs/benchmark.md)).
-- A local demo that runs one batch with no AWS account and writes a static run report
-  (`make demo`, see Quickstart).
+- Python: CSV, manifest and checksum readers, [quality checks](docs/quality.md) with error
+  planting, Parquet transform, five Lambda handlers, Glue script, [cost estimate](docs/cost.md).
+- AWS files: seven gold views, [state machine and Airflow DAG](docs/orchestration.md), Terraform
+  with [IAM notes](docs/iam.md) and [checks](docs/checks.md), and a terraform guard script.
+- A local demo with a run report (`make demo`) and a [benchmark](docs/benchmark.md).
+
+![Top of the local run report for a batch of synthetic data](docs/screenshots/run-report.png)
+
+The picture is the top of the report from one `make demo` run on synthetic data. Times differ on
+each run.
 
 The state machine file and the DAG file have never run anywhere. The Terraform has never been
 applied to an account. The design is in [docs/design.md](docs/design.md) and the architecture
@@ -52,7 +44,7 @@ files. Step Functions, Lambda, Glue and Athena do not run.
 The report is one HTML file with no script and no outside address. It shows the result, every
 quality check with its failed row count, the walked states with local timings, row counts per
 table, the first rows of each gold view, and a cost estimate from `prices.toml`. The usage
-behind the estimate is local (timings, file sizes and calls to moto S3), not measured on AWS.
+behind the estimate is local (timings and calls to moto S3), not measured on AWS.
 The second report shows the planted errors, the rejected path and the check counts. `make demo`
 fails when the run does not succeed, and `make demo-rejected` fails when the batch is not
 rejected. Details and limits are in the Demo section of [docs/spec.md](docs/spec.md).
@@ -164,6 +156,8 @@ manifest text (about 1 MB) and the number of rows.
 - The Lambda functions have no dead letter queue and no reserved concurrency. The state machine
   and EventBridge retries are the failure path.
 - The state machine has no execution logging and no X-Ray tracing.
+- A landing file replaced during a run is not caught: no S3 VersionId is passed from the landing
+  check to the quality gate or the copy, so each step reads the current version.
 - All data is synthetic. See [DATA.md](DATA.md).
 - The balance sheet view sums accounts by account type and assumes every account of a type has
   the same normal side, so a contra account would get the wrong sign.

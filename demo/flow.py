@@ -222,9 +222,8 @@ def read_json(aws: Aws, key: str) -> dict[str, Any]:
     return found
 
 
-def _download(aws: Aws, location: str, target: Path) -> int:
+def _download(aws: Aws, location: str, target: Path) -> None:
     prefix = location[len(f"s3://{LAKE}/") :]
-    total = 0
     pages = aws.reader.get_paginator("list_objects_v2").paginate(
         Bucket=LAKE, Prefix=prefix
     )
@@ -233,15 +232,13 @@ def _download(aws: Aws, location: str, target: Path) -> int:
             path = target / item["Key"][len(prefix) :]
             path.parent.mkdir(parents=True, exist_ok=True)
             aws.reader.download_file(LAKE, item["Key"], str(path))
-            total += item["Size"]
-    return total
 
 
 def _quoted(path: Path) -> str:
     return "'" + str(path).replace("'", "''") + "'"
 
 
-def open_gold(aws: Aws, work: Path) -> tuple[duckdb.DuckDBPyConnection, int]:
+def open_gold(aws: Aws, work: Path) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect(
         config={
             "autoload_known_extensions": False,
@@ -250,24 +247,23 @@ def open_gold(aws: Aws, work: Path) -> tuple[duckdb.DuckDBPyConnection, int]:
     )
     con.execute("CREATE SCHEMA ledger_silver")
     con.execute("CREATE SCHEMA ledger_gold")
-    total = 0
     for name in TABLES:
         folder = work / "silver" / name
         if name == PARTITIONED:
             for period, location in aws.catalog.partition_locations().items():
-                total += _download(aws, location, folder / f"period={period}")
+                _download(aws, location, folder / f"period={period}")
             files = _quoted(folder / "*" / "*.parquet")
             source = (
                 f"read_parquet({files}, hive_partitioning = true, "
                 "hive_types = {'period': 'VARCHAR'})"
             )
         else:
-            total += _download(aws, aws.catalog.location(name), folder)
+            _download(aws, aws.catalog.location(name), folder)
             source = f"read_parquet({_quoted(folder / '*.parquet')})"
         con.execute(f"CREATE VIEW ledger_silver.{name} AS SELECT * FROM {source}")
     for path in gold_files():
         con.execute(path.read_text(encoding="utf-8"))
-    return con, total
+    return con
 
 
 def _count(con: duckdb.DuckDBPyConnection, name: str) -> int:
@@ -299,6 +295,10 @@ def _plain(value: Decimal) -> str:
     return f"{value.normalize():f}"
 
 
+def _quantity(value: Decimal) -> Decimal:
+    return Decimal(_plain(value))
+
+
 class Run:
     def __init__(self, aws: Aws, work: Path, batch_id: str) -> None:
         self.aws = aws
@@ -316,9 +316,8 @@ class Run:
         self.landing_seconds = 0.0
         self.quality: dict[str, Any] | None = None
         self.con: duckdb.DuckDBPyConnection | None = None
-        self.silver_bytes = 0
         self.calls: dict[str, int] = {}
-        self.usage = cost.RunUsage(Decimal(0), 0, 0, Decimal(0), [], 0, 0)
+        self.usage = cost.RunUsage(Decimal(0), 0, 0, Decimal(0), GLUE_DPU, [], 0, 0)
         self.tasks: dict[str, Callable[[], None]] = {
             "QualityGate": self.quality_gate,
             "CopyToBronze": self.copy_to_bronze,
@@ -347,7 +346,7 @@ class Run:
         swap_silver.handler(self.event, None)
 
     def create_views(self) -> None:
-        self.con, self.silver_bytes = open_gold(self.aws, self.work)
+        self.con = open_gold(self.aws, self.work)
 
     def measure(self) -> cost.RunUsage:
         path = walk(self.defn, self.outcomes)
@@ -361,12 +360,14 @@ class Run:
         calls = self.aws.calls
         gets = sum(calls[name] for name in GET_CLASS)
         return cost.RunUsage(
-            lambda_gb_seconds=gb_seconds / 1024,
+            lambda_gb_seconds=_quantity(gb_seconds / 1024),
             lambda_requests=1 + sum(1 for state in path if state in LAMBDA_STATES),
             sfn_transitions=len(path) - inner + inner * queries,
-            glue_dpu_seconds=Decimal(_seconds(self.seconds.get("Transform", 0.0)))
-            * GLUE_DPU,
-            athena_bytes=[self.silver_bytes] * queries,
+            glue_dpu_seconds=_quantity(
+                Decimal(_seconds(self.seconds.get("Transform", 0.0))) * GLUE_DPU
+            ),
+            glue_capacity_dpu=GLUE_DPU,
+            athena_bytes=[],
             s3_puts=sum(calls.values()) - gets,
             s3_gets=gets,
         )
@@ -393,6 +394,7 @@ class Run:
                     "lambda_requests": usage.lambda_requests,
                     "sfn_transitions": usage.sfn_transitions,
                     "glue_dpu_seconds": _plain(usage.glue_dpu_seconds),
+                    "glue_capacity_dpu": _plain(usage.glue_capacity_dpu),
                     "athena_bytes": list(usage.athena_bytes),
                     "s3_puts": usage.s3_puts,
                     "s3_gets": usage.s3_gets,
@@ -476,9 +478,12 @@ USAGE_NOTES = (
     "Step Functions transitions: one per state outside the Map in the walked "
     "path, and for each gold file one per state that its Map item passes.",
     "Glue DPU-seconds: the local seconds of the transform times 0.0625 DPU. "
-    "The estimate then applies the minimum billed duration in prices.toml.",
-    "Athena bytes: no query ran in Athena. Each gold view is counted as one "
-    "query that reads every silver Parquet byte, which is an upper bound.",
+    "The estimate bills at least the minimum seconds in prices.toml times "
+    "0.0625 DPU.",
+    "Athena bytes: zero. The run only creates views, CREATE VIEW is DDL, and "
+    "Athena does not charge for DDL statements "
+    "(https://aws.amazon.com/athena/pricing/, read 2026-11-25). Queries that "
+    "read the views later are not part of this run.",
     "S3 requests: the calls the handlers, the transform and the batch upload "
     "made to moto S3 before the report step. GetObject and HeadObject are the "
     "GET class, every other call is the PUT class.",

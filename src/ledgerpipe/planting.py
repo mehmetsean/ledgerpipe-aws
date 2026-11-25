@@ -50,7 +50,8 @@ def _pick(rng: random.Random, pool: list[str], count: int, what: str) -> list[st
 def _unbalance(rng: random.Random, lines: list[Row], count: int) -> list[Row]:
     first: dict[str, Row] = {}
     for row in lines:
-        first.setdefault(row["je_id"], row)
+        if _cents(row, "credit_cents", "journal_lines") == 0:
+            first.setdefault(row["je_id"], row)
     ids = _pick(rng, sorted(first), count, "unbalanced")
     rows = [first[je_id] for je_id in ids]
     for row in rows:

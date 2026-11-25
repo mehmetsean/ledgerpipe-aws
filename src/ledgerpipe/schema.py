@@ -1,5 +1,14 @@
+from __future__ import annotations
+
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
+
+DATE_TEXT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+REQUIRED_DATES = frozenset(
+    {"posting_date", "invoice_date", "due_date", "payment_date", "receipt_date"}
+)
 
 
 @dataclass(frozen=True)
@@ -174,6 +183,15 @@ TABLES: Mapping[str, TableSpec] = {
         foreign_keys={},
     ),
 }
+
+
+def parse_date(text: str) -> date | None:
+    if not DATE_TEXT.fullmatch(text):
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
 
 
 def columns(table: str) -> list[str]:

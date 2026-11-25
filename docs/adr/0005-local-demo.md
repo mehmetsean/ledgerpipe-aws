@@ -12,4 +12,4 @@ Options:
 
 Decision: `demo/flow.py` walks the state machine file and runs a stand-in for each Task state. The result is one static HTML page from `demo/report.py`.
 
-Consequence: the payload wiring of the state machine file is not exercised, and the cost usage numbers are local timings and file sizes. The Limits section of the README says so. `tests/test_demo_flow.py` checks that every Task state of the file has a stand-in, and `make demo` and `make demo-rejected` fail when a run does not end as expected.
+Consequence: the payload wiring of the state machine file is not exercised, and the cost usage numbers are local timings and calls to moto S3. The Limits section of the README says so. `tests/test_demo_flow.py` checks that every Task state of the file has a stand-in, and `make demo` and `make demo-rejected` fail when a run does not end as expected.

@@ -43,6 +43,7 @@ def usage(**changes):
         "lambda_requests": 0,
         "sfn_transitions": 0,
         "glue_dpu_seconds": Decimal(0),
+        "glue_capacity_dpu": Decimal(1),
         "athena_bytes": [],
         "s3_puts": 0,
         "s3_gets": 0,
@@ -301,6 +302,34 @@ def test_glue_minimum_boundaries():
         assert item(result, "glue_dpu_seconds").quantity == Decimal(billed), seconds
 
 
+@pytest.mark.parametrize(
+    ("seconds", "dpu_seconds", "billed", "cost"),
+    [
+        ("10", "0.625", "3.75", "0.0004583333"),
+        ("59", "3.6875", "3.75", "0.0004583333"),
+        ("60", "3.75", "3.75", "0.0004583333"),
+        ("90", "5.625", "5.625", "0.0006875000"),
+    ],
+)
+def test_glue_minimum_is_60_seconds_times_the_job_capacity(
+    seconds, dpu_seconds, billed, cost
+):
+    assert Decimal(seconds) * Decimal("0.0625") == Decimal(dpu_seconds)
+    made = usage(
+        glue_dpu_seconds=Decimal(dpu_seconds), glue_capacity_dpu=Decimal("0.0625")
+    )
+    found = item(estimate(made, PRICES), "glue_dpu_seconds")
+    assert found.quantity == Decimal(billed)
+    assert as_dict(estimate(made, PRICES))["items"][3]["cost"] == cost
+
+
+def test_glue_minimum_at_two_dpu_and_no_run():
+    two = usage(glue_dpu_seconds=Decimal(1), glue_capacity_dpu=Decimal(2))
+    assert item(estimate(two, PRICES), "glue_dpu_seconds").quantity == Decimal(120)
+    none = usage(glue_capacity_dpu=Decimal(2))
+    assert item(estimate(none, PRICES), "glue_dpu_seconds").quantity == 0
+
+
 def test_exact_maximum_usage_is_accepted_and_next_value_rejected():
     big = usage(
         lambda_gb_seconds=Decimal(MAX_VALUE),
@@ -408,6 +437,15 @@ def test_many_athena_queries_have_no_cap():
 
 
 USAGE_ERRORS = [
+    (
+        {"glue_capacity_dpu": Decimal(0)},
+        "glue_capacity_dpu: must be above zero, got Decimal('0')",
+    ),
+    (
+        {"glue_capacity_dpu": Decimal(-1)},
+        "glue_capacity_dpu: must not be negative, got Decimal('-1')",
+    ),
+    ({"glue_capacity_dpu": 0.0625}, "glue_capacity_dpu: expected a number, got 0.0625"),
     (
         {"lambda_gb_seconds": Decimal(-1)},
         "lambda_gb_seconds: must not be negative, got Decimal('-1')",

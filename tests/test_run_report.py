@@ -227,6 +227,7 @@ USAGE = {
     "lambda_requests": 3000,
     "sfn_transitions": 40,
     "glue_dpu_seconds": "90",
+    "glue_capacity_dpu": "1",
     "athena_bytes": [5000000, 52428801],
     "s3_puts": 200,
     "s3_gets": 1000,
@@ -383,6 +384,14 @@ def usage_without(name):
         (
             usage_without("glue_dpu_seconds"),
             "usage.glue_dpu_seconds must be plain digit text",
+        ),
+        (
+            usage_without("glue_capacity_dpu"),
+            "usage.glue_capacity_dpu must be plain digit text",
+        ),
+        (
+            {**USAGE, "glue_capacity_dpu": "0"},
+            "usage.glue_capacity_dpu: must be above zero, got Decimal('0')",
         ),
         (
             {**USAGE, "lambda_gb_seconds": "1" * 31},

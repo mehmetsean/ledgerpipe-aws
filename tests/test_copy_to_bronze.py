@@ -71,6 +71,14 @@ def test_retry_gives_the_same_state(aws):
     assert before == after
 
 
+def test_a_file_replaced_after_the_upload_is_copied_in_its_new_form(aws):
+    aws.upload(BATCH, files("checked"))
+    key = f"batches/{BATCH}/vendors.csv"
+    aws.s3.put_object(Bucket=LANDING, Key=key, Body=b"replaced")
+    handler(event(), None)
+    assert body(aws, f"bronze/vendors/batch_id={BATCH}/vendors.csv") == b"replaced"
+
+
 def test_missing_file_copies_nothing(aws):
     partial = {k: v for k, v in files().items() if k != "vendors.csv"}
     aws.upload(BATCH, partial)

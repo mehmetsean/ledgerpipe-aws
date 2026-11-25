@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -10,6 +11,8 @@ from ledger_checks import (
     duplicate_keys,
     negative_amounts,
     orphan_accounts,
+    real_date,
+    two_sided_lines,
     unbalanced_entries,
 )
 from ledgerpipe.landing import read_table
@@ -24,7 +27,9 @@ from ledgerpipe.quality import (
     run_checks,
 )
 from ledgerpipe.schema import TABLES
+from ledgerpipe.transform import TransformError, cast_row
 
+ROOT = Path(__file__).resolve().parent.parent
 DEFAULTS = {"string": "x", "integer": "0", "date": "2025-01-15"}
 
 
@@ -129,6 +134,8 @@ def test_hand_derived_clean_ledger():
         "foreign_key_resolves",
         "integer_cents_parse",
         "amount_not_negative",
+        "date_parse",
+        "line_one_sided",
         "period_format",
         "entry_balanced",
     }
@@ -521,4 +528,162 @@ def test_planted_counts_match_independent_checks(batch, seed, u, o, d, b, n):
         neg.failed_rows == n == len(negative_amounts(out["ap_invoices"], "invoice_id"))
     )
     assert neg.sample_ids == tuple(sorted(planted.negative_cents))
+    assert two_sided_lines(lines) == []
+    assert pick(results, "line_one_sided", "journal_lines").failed_rows == 0
+    dated = [r for r in results if r.name == "date_parse"]
+    assert len(dated) == 7
+    assert all(r.failed_rows == 0 for r in dated)
     assert is_blocking(results) == bool(u + o + d + b + n)
+
+
+REQUIRED_DATE_CELLS = (
+    ("journal_lines", "posting_date"),
+    ("ap_invoices", "invoice_date"),
+    ("ap_invoices", "due_date"),
+    ("ap_payments", "payment_date"),
+    ("ar_invoices", "invoice_date"),
+    ("ar_invoices", "due_date"),
+    ("ar_receipts", "receipt_date"),
+)
+OPTIONAL_DATE_CELLS = (
+    ("bank_transactions", "bank_date"),
+    ("reconciling_items", "month_end"),
+    ("reconciling_items", "gl_date"),
+    ("reconciling_items", "bank_date"),
+)
+BAD_DATES = (
+    "2025-02-30",
+    "2025-13-01",
+    "2025-1-5",
+    "20250105",
+    "2025-W01-1",
+    "0000-01-01",
+    " 2025-01-05",
+    "2025-01-05\n",
+    "2025-01-05T00:00:00",
+    "\u0662\u0660\u0662\u0665-01-05",
+    "x",
+)
+
+
+def test_the_two_lists_name_every_date_column():
+    found = {
+        (table, c.name)
+        for table, spec in TABLES.items()
+        for c in spec.columns
+        if c.type == "date"
+    }
+    assert found == set(REQUIRED_DATE_CELLS) | set(OPTIONAL_DATE_CELLS)
+
+
+@pytest.mark.parametrize(("table", "column"), REQUIRED_DATE_CELLS + OPTIONAL_DATE_CELLS)
+@pytest.mark.parametrize("bad", BAD_DATES)
+def test_invalid_date_blocks(table, column, bad):
+    results = run_checks({table: [make(table, **{column: bad})]})
+    found = pick(results, "date_parse", table)
+    assert (found.severity, found.failed_rows) == ("error", 1)
+    assert is_blocking([found])
+
+
+@pytest.mark.parametrize(("table", "column"), REQUIRED_DATE_CELLS)
+def test_empty_required_date_blocks(table, column):
+    results = run_checks({table: [make(table, **{column: ""})]})
+    assert pick(results, "date_parse", table).failed_rows == 1
+
+
+@pytest.mark.parametrize(("table", "column"), OPTIONAL_DATE_CELLS)
+def test_empty_optional_date_passes(table, column):
+    results = run_checks({table: [make(table, **{column: ""})]})
+    assert pick(results, "date_parse", table).failed_rows == 0
+
+
+def test_a_row_with_two_bad_dates_counts_once():
+    row = make("ap_invoices", invoice_id="API-1", invoice_date="x", due_date="")
+    found = pick(run_checks({"ap_invoices": [row]}), "date_parse", "ap_invoices")
+    assert (found.failed_rows, found.sample_ids) == (1, ("API-1",))
+
+
+@pytest.mark.parametrize("good", ["2024-02-29", "0001-01-01", "9999-12-31"])
+def test_real_dates_pass(good):
+    row = make("journal_lines", posting_date=good)
+    found = pick(run_checks(ledger([row])), "date_parse", "journal_lines")
+    assert found.failed_rows == 0
+
+
+DATE_LIKE = st.one_of(
+    st.text(max_size=12),
+    st.from_regex(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", fullmatch=True),
+    st.dates().map(lambda d: d.isoformat()),
+    st.just(""),
+)
+
+
+@given(st.sampled_from(REQUIRED_DATE_CELLS + OPTIONAL_DATE_CELLS), DATE_LIKE)
+def test_gate_and_transform_agree_on_every_date_cell(where, text):
+    table, column = where
+    row = make(table, **{column: text})
+    found = pick(run_checks({table: [row]}), "date_parse", table)
+    empty_ok = text == "" and where in OPTIONAL_DATE_CELLS
+    assert (found.failed_rows == 0) == (empty_ok or real_date(text))
+    try:
+        cast_row(table, row)
+    except TransformError:
+        assert found.failed_rows == 1
+    else:
+        assert found.failed_rows == 0
+
+
+@pytest.mark.parametrize(
+    ("debit", "credit", "failed"),
+    [
+        ("1", "1", 1),
+        ("500", "200", 1),
+        ("1", "0", 0),
+        ("0", "1", 0),
+        ("0", "0", 0),
+        ("-1", "1", 0),
+        ("1", "-1", 0),
+        ("x", "1", 0),
+        ("1", "", 0),
+    ],
+)
+def test_line_with_debit_and_credit_above_zero(debit, credit, failed):
+    rows = [line(1, "JE-1", debit=debit, credit=credit)]
+    found = pick(run_checks(ledger(rows)), "line_one_sided", "journal_lines")
+    assert (found.severity, found.failed_rows) == ("error", failed)
+
+
+def test_balanced_entry_of_two_sided_lines_is_blocked():
+    rows = [line(1, "JE-1", 100, 100)]
+    results = run_checks(ledger(rows))
+    assert pick(results, "entry_balanced", "journal_lines").failed_rows == 0
+    assert is_blocking(results)
+
+
+AMOUNT = st.integers(min_value=-3, max_value=3)
+
+
+@given(st.lists(st.tuples(AMOUNT, AMOUNT), max_size=12))
+def test_two_sided_lines_match_the_independent_check(amounts):
+    rows = [line(n, "JE-1", d, c) for n, (d, c) in enumerate(amounts)]
+    found = pick(run_checks(ledger(rows)), "line_one_sided", "journal_lines")
+    assert found.failed_rows == len(two_sided_lines(rows))
+
+
+def test_period_and_posting_month_are_not_compared(batch):
+    other = [r for r in batch["journal_lines"] if r["period"] != r["posting_date"][:7]]
+    assert len(other) == 22
+    assert not is_blocking(run_checks(batch))
+    row = line(1, "JE-1", posting_date="2025-03-05", period="2025-01")
+    results = run_checks(ledger([row]))
+    assert not any(r.failed_rows for r in results if r.table == "journal_lines")
+
+
+def test_quality_doc_lists_every_check_with_its_severity():
+    doc = (ROOT / "docs" / "quality.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `([a-z_]+)` \| (error|warn) \|", doc, re.MULTILINE)
+    assert len(rows) == len(SEVERITY)
+    assert dict(rows) == dict(SEVERITY)
+    spec = (ROOT / "docs" / "spec.md").read_text(encoding="utf-8")
+    for name in SEVERITY:
+        assert f"`{name}`" in spec, name
