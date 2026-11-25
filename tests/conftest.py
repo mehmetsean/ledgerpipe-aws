@@ -74,6 +74,7 @@ def aws(monkeypatch):
         arn = made["stateMachineArn"]
         monkeypatch.setenv("STATE_MACHINE_ARN", arn)
         monkeypatch.setenv("LAKE_BUCKET", LAKE)
+        monkeypatch.setenv("LANDING_BUCKET", LANDING)
         monkeypatch.setitem(clients.OVERRIDES, "s3", s3)
         monkeypatch.setitem(clients.OVERRIDES, "stepfunctions", sfn)
         yield Aws(s3, sfn, arn)

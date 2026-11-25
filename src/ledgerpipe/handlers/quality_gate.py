@@ -7,13 +7,11 @@ from botocore.exceptions import ClientError
 
 from ledgerpipe.handlers.clients import get_client
 from ledgerpipe.handlers.common import (
-    HandlerError,
     QualityCounts,
     aws_failure,
-    check_batch_id,
-    check_bucket,
+    check_run_event,
+    list_keys,
     put_json,
-    text_field,
 )
 from ledgerpipe.landing import LandingError, read_table
 from ledgerpipe.quality import CheckResult, is_blocking, run_checks
@@ -35,15 +33,6 @@ class QualityResult(TypedDict):
     report_key: str
     rejected_prefix: str
     error: str
-
-
-def _keys(s3: Any, bucket: str, prefix: str) -> list[str]:
-    keys: list[str] = []
-    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
-    for page in pages:
-        for item in page.get("Contents", []):
-            keys.append(item["Key"])
-    return keys
 
 
 def _rows(s3: Any, bucket: str, key: str, table: str) -> Iterator[dict[str, str]]:
@@ -84,24 +73,10 @@ def _reject(s3: Any, bucket: str, batch_id: str, prefix: str, keys: list[str]) -
             Key=target + key[len(prefix) :],
             CopySource={"Bucket": bucket, "Key": key},
         )
-    for old in _keys(s3, bucket, target):
+    for old in list_keys(s3, bucket, target):
         if old not in wanted:
             s3.delete_object(Bucket=bucket, Key=old)
     return target
-
-
-def _event(event: Mapping[str, Any]) -> QualityEvent:
-    if not isinstance(event, Mapping):
-        raise HandlerError("event must be an object")
-    return {
-        "batch_id": check_batch_id(text_field(event, "batch_id")),
-        "landing_bucket": check_bucket(
-            "landing_bucket", text_field(event, "landing_bucket"), "LANDING_BUCKET"
-        ),
-        "report_bucket": check_bucket(
-            "report_bucket", text_field(event, "report_bucket"), "LAKE_BUCKET"
-        ),
-    }
 
 
 def handler(event: Mapping[str, Any], context: object) -> QualityResult:
@@ -112,12 +87,12 @@ def handler(event: Mapping[str, Any], context: object) -> QualityResult:
 
 
 def _run(event: Mapping[str, Any]) -> QualityResult:
-    want = _event(event)
+    want = check_run_event(event)
     batch_id = want["batch_id"]
     bucket = want["landing_bucket"]
     s3 = get_client("s3")
     prefix = f"batches/{batch_id}/"
-    keys = _keys(s3, bucket, prefix)
+    keys = list_keys(s3, bucket, prefix)
     results: list[CheckResult] = []
     error = ""
     try:

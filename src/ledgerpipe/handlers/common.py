@@ -15,6 +15,12 @@ class HandlerError(ValueError):
     pass
 
 
+class RunEvent(TypedDict):
+    batch_id: str
+    landing_bucket: str
+    report_bucket: str
+
+
 class QualityCounts(TypedDict):
     checks: int
     blocking: int
@@ -56,7 +62,9 @@ def is_missing(error: Any) -> bool:
 
 def check_bucket(name: str, value: str, variable: str) -> str:
     wanted = os.environ.get(variable, "")
-    if wanted and value != wanted:
+    if not wanted:
+        raise HandlerError(f"environment variable {variable} is not set")
+    if value != wanted:
         raise HandlerError(f"{name} {shown(value)} is not the configured bucket")
     return value
 
@@ -65,3 +73,28 @@ def aws_failure(error: ClientError) -> HandlerError:
     info = error.response.get("Error", {})
     code = str(info.get("Code", "Unknown"))[:40]
     return HandlerError(f"AWS call {error.operation_name} failed: {code}")
+
+
+def check_run_event(event: Mapping[str, Any]) -> RunEvent:
+    data = need_mapping(event, "event")
+    found: RunEvent = {
+        "batch_id": check_batch_id(text_field(data, "batch_id")),
+        "landing_bucket": check_bucket(
+            "landing_bucket", text_field(data, "landing_bucket"), "LANDING_BUCKET"
+        ),
+        "report_bucket": check_bucket(
+            "report_bucket", text_field(data, "report_bucket"), "LAKE_BUCKET"
+        ),
+    }
+    if found["landing_bucket"] == found["report_bucket"]:
+        raise HandlerError("landing_bucket and report_bucket must be different buckets")
+    return found
+
+
+def list_keys(s3: Any, bucket: str, prefix: str) -> list[str]:
+    keys: list[str] = []
+    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
+    for page in pages:
+        for item in page.get("Contents", []):
+            keys.append(item["Key"])
+    return keys

@@ -1,8 +1,16 @@
 import pytest
 from botocore.exceptions import ClientError
 
-from conftest import LAKE
-from ledgerpipe.handlers.common import aws_failure, is_missing, put_json, shown
+from conftest import LAKE, LANDING, exact
+from ledgerpipe.handlers.common import (
+    HandlerError,
+    aws_failure,
+    check_bucket,
+    check_run_event,
+    is_missing,
+    put_json,
+    shown,
+)
 
 
 def failure(code):
@@ -38,3 +46,51 @@ def test_put_json_sorts_keys_and_sets_the_type(aws):
     assert found["Body"].read() == (
         b'{\n  "a": {\n    "c": 3,\n    "d": 2\n  },\n  "b": 1\n}'
     )
+
+
+def test_bucket_variable_must_be_set(monkeypatch):
+    monkeypatch.delenv("LAKE_BUCKET", raising=False)
+    with pytest.raises(
+        HandlerError, match=exact("environment variable LAKE_BUCKET is not set")
+    ):
+        check_bucket("report_bucket", LAKE, "LAKE_BUCKET")
+
+
+def test_bucket_variable_may_not_be_empty(monkeypatch):
+    monkeypatch.setenv("LAKE_BUCKET", "")
+    with pytest.raises(
+        HandlerError, match=exact("environment variable LAKE_BUCKET is not set")
+    ):
+        check_bucket("report_bucket", LAKE, "LAKE_BUCKET")
+
+
+def test_bucket_must_equal_the_variable(monkeypatch):
+    monkeypatch.setenv("LAKE_BUCKET", LAKE)
+    assert check_bucket("report_bucket", LAKE, "LAKE_BUCKET") == LAKE
+    with pytest.raises(
+        HandlerError, match=exact("report_bucket 'x' is not the configured bucket")
+    ):
+        check_bucket("report_bucket", "x", "LAKE_BUCKET")
+
+
+def test_run_event_needs_two_different_buckets(monkeypatch):
+    monkeypatch.setenv("LAKE_BUCKET", LAKE)
+    monkeypatch.setenv("LANDING_BUCKET", LAKE)
+    event = {"batch_id": "b1", "landing_bucket": LAKE, "report_bucket": LAKE}
+    with pytest.raises(
+        HandlerError,
+        match=exact("landing_bucket and report_bucket must be different buckets"),
+    ):
+        check_run_event(event)
+    monkeypatch.setenv("LANDING_BUCKET", LANDING)
+    event["landing_bucket"] = LANDING
+    assert check_run_event(event)["landing_bucket"] == LANDING
+
+
+def test_run_event_fails_without_the_landing_variable(monkeypatch):
+    monkeypatch.delenv("LANDING_BUCKET", raising=False)
+    event = {"batch_id": "b1", "landing_bucket": LANDING, "report_bucket": LAKE}
+    with pytest.raises(
+        HandlerError, match=exact("environment variable LANDING_BUCKET is not set")
+    ):
+        check_run_event(event)
