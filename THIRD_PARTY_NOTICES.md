@@ -14,6 +14,7 @@ This list names direct dev dependencies and, where noted, the packages that moto
 - pyarrow: Apache-2.0 (dev dependency, writes and reads the Parquet files in the transform tests)
 - duckdb: MIT (dev dependency, runs the gold view SQL in the tests; the name comes from the package classifier, not the license field)
 - sqlglot: MIT (dev dependency, parses the gold view SQL in the tests)
+- pandas: BSD-3-Clause (dev dependency, the baseline in `benchmarks/pandas_baseline.py`; it pulls in numpy 2.5.5, whose metadata says BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0, and python-dateutil, which keeps its own license)
 
 The `glue39` dependency group (Python 3.9 check only) pins every package it installs. Check: run `make glue39`, then `.venv39/bin/python scripts/list_licenses.py glue39`, which prints the license expression, the license field and the license classifiers of each package.
 

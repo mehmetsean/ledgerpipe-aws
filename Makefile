@@ -1,4 +1,4 @@
-.PHONY: setup lint types test glue39 airflow-check tf-init tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins all
+.PHONY: setup lint types test glue39 airflow-check tf-init tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins bench bench-quick reproduce all
 
 GLUE39_TESTS = tests/test_landing.py tests/test_manifest.py tests/test_planting.py tests/test_checksum.py
 GLUE39_SOURCES = src/ledgerpipe/glue_job.py src/ledgerpipe/transform.py src/ledgerpipe/handlers/clients.py src/ledgerpipe/handlers/common.py
@@ -63,4 +63,13 @@ checkov:
 pins:
 	python3 scripts/check_pins.py
 
-all: lint types test glue39 tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins
+bench-quick:
+	. .venv/bin/activate && python benchmarks/run.py --quick
+
+bench:
+	. .venv/bin/activate && python benchmarks/run.py --write docs/benchmark.md
+
+reproduce:
+	. .venv/bin/activate && python scripts/reproduce_readme.py --check
+
+all: lint types test glue39 tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins bench-quick reproduce

@@ -1,6 +1,6 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: early build. Built so far: the five handlers (tested with moto and a Glue fake), `glue_job.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, `asl.py` with `steps.py`, the state machine template, the Airflow DAG file, the Terraform for the buckets, the key, the catalog, the Athena workgroup, the Lambda functions, the Glue job, the EventBridge rule, the state machine and the IAM roles, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
+Status: early build. Built so far: the five handlers (tested with moto and a Glue fake), `glue_job.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, `asl.py` with `steps.py`, the state machine template, the Airflow DAG file, the Terraform for the buckets, the key, the catalog, the Athena workgroup, the Lambda functions, the Glue job, the EventBridge rule, the state machine and the IAM roles, the seven gold view files in `sql/gold`, the benchmark in `benchmarks/` with `scripts/reproduce_readme.py`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
 
 ## Problem
 
@@ -119,16 +119,16 @@ The tests of the landing reader, manifest parser, planting helper, checksum deco
 
 ## Benchmark (benchmarks/run.py)
 
-Planned, not built.
+Built (module step 11). `python benchmarks/run.py --write docs/benchmark.md` records the result; `--quick` only asserts equality.
 
-Inputs: synthbiz seed 42, sizes small, medium and large, 12 and 36 months. Equality is planned to be asserted before any number is reported.
+Inputs: synthbiz seed 42, sizes small, medium and large, 12 and 36 months. Equality is asserted before any number is reported, on the generated data and on a copy with planted errors.
 1. Quality checks: streaming stdlib pass versus a pandas baseline that loads every table and runs the same checks. Metrics: median wall time of 5 runs, peak memory (tracemalloc), same results.
 2. Bytes scanned (the Athena cost driver): for each gold view, bytes read from CSV (whole files, the baseline) versus Parquet column chunks for the referenced columns, and versus Parquet with a one-period filter on the partitioned table. Bytes come from Parquet metadata; Athena's own accounting may differ.
 Output: docs/benchmark.md with the table, machine line and exact commands.
 
 ## README numbers
 
-`scripts/reproduce_readme.py` is planned in module step 11, with a test that runs it against a fixture README (one README with right numbers that passes and one with a wrong number that fails). `scripts/reproduce_readme.py --check` prints every number in the README and fails if one differs; it is planned to be wired into `make all` and CI in module step 13, when the README has its numbers. The headline number is planned to be the bytes-scanned ratio of CSV to partitioned Parquet for one gold view on the seed 42 medium dataset. docs/benchmark.md is planned to say the pandas baseline compares time and memory only and is not the AWS cost driver; the bytes table comes first.
+Built. `scripts/reproduce_readme.py --check` recomputes the numbers in the README Benchmark table and the bytes tables of docs/benchmark.md, and fails if one differs, if a table row is not checked, or if the section prose holds another number. A test runs it against a fixture README (one README with right numbers that passes and ones with a wrong number that fail). `make all` and CI run it. The headline number is the bytes-scanned ratio of CSV to partitioned Parquet (referenced columns, one period) for `fct_trial_balance_monthly` on the seed 42 medium, 12 month dataset. docs/benchmark.md says the pandas baseline compares time and memory only and is not the AWS cost driver; the bytes table comes first.
 
 ## Cost note per run
 
@@ -140,7 +140,7 @@ Output: docs/benchmark.md with the table, machine line and exact commands.
 
 ## CI
 
-One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest and `make glue39` on every push to main and every pull request (built); the same checks run locally with `make all`. The workflow also has a terraform job (fmt, validate, test, tflint, checkov and the pin check; built). It is planned to run the same commands as `make all` as it grows: the benchmark in quick mode (equality only). Tool versions (Terraform, tflint, the two rulesets, checkov) are pinned in `tools.pins` and checked by `make pins` (built); the Python version is not in that file. docs/checks.md lists the skipped checks. Python setup uses uv.
+One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest and `make glue39` on every push to main and every pull request (built); the same checks run locally with `make all`. The workflow also has a terraform job (fmt, validate, test, tflint, checkov and the pin check; built). The test job also runs `make bench-quick reproduce` (the benchmark in quick mode, equality only, and the README number check; built). It is planned to run the same commands as `make all` as it grows. Tool versions (Terraform, tflint, the two rulesets, checkov) are pinned in `tools.pins` and checked by `make pins` (built); the Python version is not in that file. docs/checks.md lists the skipped checks. Python setup uses uv.
 
 ## Planned module order
 
@@ -154,9 +154,9 @@ One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest an
 8. Terraform storage, catalog and Athena, with terraform test (built).
 9. Terraform compute, orchestration and IAM, with terraform test (built).
 10. tflint, checkov and the check pins (built).
-11. Benchmark and `scripts/reproduce_readme.py` with its fixture README test.
+11. Benchmark and `scripts/reproduce_readme.py` with its fixture README test (built).
 12. Local demo and run report.
-13. Docs, README limits, `reproduce_readme.py --check` in `make all` and CI, and final CI.
+13. Docs, README limits and final CI.
 
 ## Decisions
 
@@ -164,7 +164,7 @@ See docs/adr.
 
 ## Repo layout
 
-Target layout. Built today: `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/modules/compute`, `infra/modules/iam`, `infra/modules/orchestration`, `infra/tests/`, `docs/iam.md`, `docs/checks.md`, `.tflint.hcl`, `.checkov.yaml`, `tools.pins`, `scripts/check_pins.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `glue_job.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests.
+Target layout. Built today: `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/modules/compute`, `infra/modules/iam`, `infra/modules/orchestration`, `infra/tests/`, `docs/iam.md`, `docs/checks.md`, `.tflint.hcl`, `.checkov.yaml`, `tools.pins`, `scripts/check_pins.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `glue_job.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `benchmarks/`, `scripts/reproduce_readme.py`, `docs/benchmark.md`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests.
 
 ```
 dags/                  ledgerpipe_run.py (Airflow, not deployed)
@@ -175,7 +175,7 @@ infra/modules/         storage, catalog, compute, orchestration, athena, iam
 infra/statemachine/    ledgerpipe-run.asl.json.tftpl
 infra/tests/           *.tftest.hcl
 tests/                 unit, property, moto, asl, duckdb, regression
-benchmarks/            run.py, pandas_baseline.py
+benchmarks/            run.py, pandas_baseline.py, bytes_scanned.py, common.py
 demo/                  run_local.py, report template
 docs/                  design.md, iam.md, orchestration.md, cost.md, benchmark.md, adr/
 prices.toml  Makefile  pyproject.toml  .tflint.hcl  .checkov.yaml  tools.pins
