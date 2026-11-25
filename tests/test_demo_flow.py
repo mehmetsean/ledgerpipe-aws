@@ -6,6 +6,7 @@ from decimal import Decimal
 
 import pytest
 
+from conftest import exact
 from demo_helpers import ROOT, flow, report
 from ledgerpipe import cost, quality
 from ledgerpipe.handlers import clients
@@ -352,7 +353,7 @@ def test_incomplete_landing_stops_the_run(tmp_path, monkeypatch):
 
     monkeypatch.setattr(flow, "upload", short)
     with pytest.raises(
-        flow.TaskFailed, match="^the landing check ended as incomplete$"
+        flow.TaskFailed, match=exact("the landing check ended as incomplete")
     ):
         flow.run_batch(False, tmp_path)
     assert clients.OVERRIDES == {}
@@ -360,7 +361,7 @@ def test_incomplete_landing_stops_the_run(tmp_path, monkeypatch):
 
 def test_generator_failure_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(flow, "synthbiz_main", lambda args: 2)
-    with pytest.raises(flow.TaskFailed, match="^synthbiz ended with exit code 2$"):
+    with pytest.raises(flow.TaskFailed, match=exact("synthbiz ended with exit code 2")):
         flow.generate(tmp_path / "batch")
 
 

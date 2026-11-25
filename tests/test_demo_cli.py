@@ -1,10 +1,10 @@
 import os
-import re
 import runpy
 import sys
 
 import pytest
 
+from conftest import exact
 from demo_helpers import ROOT, flow, report, run_local, sample
 from ledgerpipe import cost
 
@@ -57,7 +57,7 @@ def test_main_fails_when_the_run_ends_another_way(
 
 
 def test_main_needs_an_output_path(capsys):
-    with pytest.raises(SystemExit) as stopped:
+    with pytest.raises(SystemExit, match=exact("2")) as stopped:
         run_local.main([])
     assert stopped.value.code == 2
     assert "the following arguments are required: --out" in capsys.readouterr().err
@@ -94,7 +94,7 @@ def test_write_refuses_a_link_and_leaves_its_target(tmp_path):
     link = tmp_path / "report.html"
     link.symlink_to(target)
     message = f"{str(link)!r} is not a regular file"
-    with pytest.raises(run_local.OutputError, match="^" + re.escape(message) + "$"):
+    with pytest.raises(run_local.OutputError, match=exact(message)):
         run_local.write_report(link, "new")
     assert target.read_text(encoding="utf-8") == "keep"
     assert link.is_symlink()
@@ -107,7 +107,7 @@ def test_write_refuses_a_dangling_link_and_a_folder(tmp_path):
     folder.mkdir()
     for path in (link, folder):
         message = f"{str(path)!r} is not a regular file"
-        with pytest.raises(run_local.OutputError, match="^" + re.escape(message) + "$"):
+        with pytest.raises(run_local.OutputError, match=exact(message)):
             run_local.write_report(path, "new")
     assert not (tmp_path / "missing").exists()
     assert os.listdir(folder) == []
@@ -136,7 +136,7 @@ def test_script_entry_point(tmp_path, monkeypatch):
     monkeypatch.setattr(flow, "run_batch", canned("succeeded"))
     out = tmp_path / "report.html"
     monkeypatch.setattr(sys, "argv", ["run_local.py", "--out", str(out)])
-    with pytest.raises(SystemExit) as stopped:
+    with pytest.raises(SystemExit, match=exact("0")) as stopped:
         runpy.run_path(str(ROOT / "demo" / "run_local.py"), run_name="__main__")
     assert stopped.value.code == 0
     assert out.is_file()
