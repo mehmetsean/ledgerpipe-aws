@@ -76,6 +76,26 @@ run "root_wires_compute_orchestration_and_iam" {
   }
 }
 
+run "root_defaults_and_key_output" {
+  command = plan
+
+  override_resource {
+    target          = module.storage.aws_kms_key.this
+    override_during = plan
+    values          = { arn = "arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000" }
+  }
+
+  assert {
+    condition     = var.region == "us-east-1" && var.log_retention_days == 14
+    error_message = "The region defaults to us-east-1 and Lambda logs are kept 14 days."
+  }
+
+  assert {
+    condition     = output.kms_key_arn == "arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"
+    error_message = "The root output kms_key_arn is the storage key ARN."
+  }
+}
+
 run "bucket_prefix_with_capitals_is_rejected" {
   command = plan
 

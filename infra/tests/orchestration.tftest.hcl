@@ -63,6 +63,15 @@ run "rule_matches_only_manifest_objects_in_the_landing_bucket" {
     )
     error_message = "Only this rule may invoke on_landing."
   }
+
+  assert {
+    condition = (
+      aws_lambda_permission.events.statement_id == "AllowManifestRule"
+      && aws_cloudwatch_event_rule.manifest.name == "ledgerpipe-manifest-created"
+      && aws_cloudwatch_event_rule.manifest.description == "A batch manifest.json was created in the landing bucket."
+    )
+    error_message = "The permission statement id, the rule name and the rule description are pinned."
+  }
 }
 
 run "state_machine_definition_parses_and_names_the_right_arns" {

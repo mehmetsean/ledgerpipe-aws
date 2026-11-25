@@ -97,3 +97,27 @@ def test_root_passes_each_value_to_the_right_module(name: str) -> None:
 def test_root_has_no_module_that_is_not_pinned() -> None:
     text = ROOT_MAIN.read_text(encoding="utf-8")
     assert sorted(re.findall(r'^module "(\w+)"', text, re.M)) == sorted(EXPECTED_WIRING)
+
+
+COMPUTE = ROOT / "infra" / "modules" / "compute" / "main.tf"
+
+
+def block_text(path: Path, header: str) -> str:
+    text = path.read_text(encoding="utf-8")
+    match = re.search(rf"^{re.escape(header)} \{{\n(.*?)^\}}", text, re.S | re.M)
+    assert match
+    return match.group(1)
+
+
+def test_functions_wait_for_their_log_groups() -> None:
+    body = block_text(COMPUTE, 'resource "aws_lambda_function" "this"')
+    found = re.findall(r"^  depends_on\s+= (.+)$", body, re.M)
+    assert found == ["[aws_cloudwatch_log_group.lambda]"]
+
+
+def test_provider_tags_every_resource_with_the_project() -> None:
+    body = block_text(ROOT_MAIN, 'provider "aws"')
+    assert re.findall(r"^  region\s+= (.+)$", body, re.M) == ["var.region"]
+    assert re.findall(r"^    tags\s+= (.+)$", body, re.M) == [
+        'merge({ project = "ledgerpipe" }, var.tags)'
+    ]

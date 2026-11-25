@@ -166,6 +166,11 @@ run "glue_job_is_a_python_shell_with_the_lake_bucket" {
     )
     error_message = "The script and the zip go to code/ in the lake bucket, encrypted with the key."
   }
+
+  assert {
+    condition     = aws_s3_object.code.force_destroy != true && aws_s3_object.script.force_destroy != true
+    error_message = "The zip and the script never set force_destroy to true."
+  }
 }
 
 run "uploads_change_when_the_files_change" {
@@ -249,7 +254,7 @@ run "log_groups_are_kept_for_the_given_days" {
       toset(keys(aws_cloudwatch_log_group.lambda)) == toset(keys(aws_lambda_function.this))
       && alltrue([for k, g in aws_cloudwatch_log_group.lambda : g.name == "/aws/lambda/${aws_lambda_function.this[k].function_name}"])
     )
-    error_message = "Every function has a log group with its own name, so the depends_on on the log groups covers each one."
+    error_message = "Every function has a log group with its own name. The depends_on on the log groups is checked in tests/test_terraform_static.py."
   }
 
   assert {
