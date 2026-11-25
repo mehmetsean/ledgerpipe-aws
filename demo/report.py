@@ -166,11 +166,8 @@ th, td {
   overflow-wrap: normal;
 }
 th { background: var(--color-accent-soft); }
-td.num, th.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  font-family: var(--font-mono);
-}
+td.num, th.num { text-align: right; }
+td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); }
 details { margin-top: var(--space-3); }
 summary {
   cursor: pointer;
