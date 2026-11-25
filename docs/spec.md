@@ -1,6 +1,6 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: early build. Built so far: the five handlers (tested with moto and a Glue fake), `glue_job.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, `asl.py` with `steps.py`, the state machine template, the Airflow DAG file, the Terraform for the buckets, the key, the catalog, the Athena workgroup, the Lambda functions, the Glue job, the EventBridge rule, the state machine and the IAM roles, the seven gold view files in `sql/gold`, the benchmark in `benchmarks/` with `scripts/reproduce_readme.py`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
+Status: early build. Built so far: the five handlers (tested with moto and a Glue fake), `glue_job.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, `asl.py` with `steps.py`, the state machine template, the Airflow DAG file, the Terraform for the buckets, the key, the catalog, the Athena workgroup, the Lambda functions, the Glue job, the EventBridge rule, the state machine and the IAM roles, the seven gold view files in `sql/gold`, the benchmark in `benchmarks/` with `scripts/reproduce_readme.py`, the terraform guard `scripts/tf_guard.py`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
 
 ## Problem
 
@@ -142,6 +142,8 @@ Built. `scripts/reproduce_readme.py --check` recomputes the numbers in the READM
 
 One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest and `make glue39` on every push to main and every pull request (built); the same checks run locally with `make all`. The workflow also has a terraform job (fmt, validate, test, tflint, checkov and the pin check; built). The test job also runs `make bench-quick reproduce` (the benchmark in quick mode, equality only, and the README number check; built). It is planned to run the same commands as `make all` as it grows. Tool versions (Terraform, tflint, the two rulesets, checkov) are pinned in `tools.pins` and checked by `make pins` (built); the Python version is not in that file. docs/checks.md lists the skipped checks. Python setup uses uv.
 
+`make tf-init`, `make tf-validate` and `make tf-test` start terraform through `scripts/tf_guard.py`; `make tf-fmt` calls terraform directly. The guard is there for runs that are killed part way. It starts terraform in its own process group, passes SIGINT and SIGTERM on to it and returns its exit code. A watcher process started by the guard waits until the guard is gone, whether it ended with terraform or was killed, then sends SIGTERM to that group and, up to 5 seconds later, SIGKILL to what is left. `tests/test_tf_guard.py` checks this with a stand-in script, not with terraform itself; against terraform it was tried by hand only. A process that moves out of the group is not stopped, and the same test file pins that limit.
+
 ## Planned module order
 
 1. Scaffold, pins, schema from synthbiz.
@@ -164,7 +166,7 @@ See docs/adr.
 
 ## Repo layout
 
-Target layout. Built today: `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/modules/compute`, `infra/modules/iam`, `infra/modules/orchestration`, `infra/tests/`, `docs/iam.md`, `docs/checks.md`, `.tflint.hcl`, `.checkov.yaml`, `tools.pins`, `scripts/check_pins.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `glue_job.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `benchmarks/`, `scripts/reproduce_readme.py`, `docs/benchmark.md`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests.
+Target layout. Built today: `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/modules/compute`, `infra/modules/iam`, `infra/modules/orchestration`, `infra/tests/`, `docs/iam.md`, `docs/checks.md`, `.tflint.hcl`, `.checkov.yaml`, `tools.pins`, `scripts/check_pins.py`, `scripts/tf_guard.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `glue_job.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `benchmarks/`, `scripts/reproduce_readme.py`, `docs/benchmark.md`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests.
 
 ```
 dags/                  ledgerpipe_run.py (Airflow, not deployed)

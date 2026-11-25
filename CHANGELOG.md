@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `scripts/tf_guard.py`: `make tf-init`, `make tf-validate` and `make tf-test` start terraform through a guard that stops the terraform process group after the guard is gone, so a killed run leaves no process of that group behind. Tested with a stand-in script.
 - Benchmark: streaming quality checks against a pandas baseline (equal results asserted first, on plain and planted data), bytes scanned per gold view from Parquet metadata, `docs/benchmark.md`, and `scripts/reproduce_readme.py --check` for the README numbers, with `make bench-quick`, `make bench` and `make reproduce`. pandas is a new dev dependency.
 - Terraform for five Lambda functions, the Glue job, the EventBridge rule on the manifest object, the state machine and seven least privilege IAM roles, with `terraform test`; the archive provider is added. `glue_job.py` also reads `--LAKE_BUCKET`, because the Terraform sets no environment variable on the job. Never applied to an account.
 - Terraform for four buckets, one rotating key, the Glue catalog (ten bronze and ten silver tables from `ledgerpipe.schema`) and the `ledgerpipe` Athena workgroup, with `terraform test` using mock providers, a schema drift test, the targets `tf-fmt`, `tf-validate`, `tf-test` and `tf-catalog-check`, a CI job and `docs/iam.md`. Never applied to an account.

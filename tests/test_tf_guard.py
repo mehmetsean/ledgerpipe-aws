@@ -25,10 +25,22 @@ if [ "$1" = "stubborn" ]; then
   trap "" TERM
 fi
 trap "exit 42" INT
-sleep 300 &
+if [ "$1" = "away" ]; then
+  "$TF_FAKE_PYTHON" "$TF_FAKE_AWAY" &
+else
+  sleep 300 &
+fi
 echo "$$ $!" > "$TF_FAKE_PIDS.tmp"
 mv "$TF_FAKE_PIDS.tmp" "$TF_FAKE_PIDS"
 wait
+"""
+
+AWAY = """import os
+import time
+
+os.setsid()
+open(os.environ["TF_FAKE_MOVED"], "w").close()
+time.sleep(300)
 """
 
 
@@ -71,6 +83,12 @@ class Run:
         self.env["TF_GUARD_BIN"] = str(self.script)
         self.env["TF_FAKE_PIDS"] = str(self.pid_file)
         self.env["TF_FAKE_ARGS"] = str(self.args_file)
+        self.moved = folder / "moved"
+        away = folder / "away.py"
+        away.write_text(AWAY, encoding="utf-8")
+        self.env["TF_FAKE_PYTHON"] = sys.executable
+        self.env["TF_FAKE_AWAY"] = str(away)
+        self.env["TF_FAKE_MOVED"] = str(self.moved)
         self.started: list[subprocess.Popen[bytes]] = []
 
     def start(self, *args: str) -> subprocess.Popen[bytes]:
@@ -157,6 +175,20 @@ def test_killed_guard_with_stubborn_group_ends_in_kill(run: Run) -> None:
     assert wait_gone([stand_in, child])
 
 
+def test_child_that_left_the_group_is_not_stopped(run: Run) -> None:
+    guard = run.start("away")
+    stand_in, child = run.pids()
+    deadline = time.monotonic() + WAIT
+    while not run.moved.exists():
+        assert time.monotonic() < deadline, "child did not move"
+        time.sleep(0.05)
+    guard.kill()
+    guard.wait(timeout=WAIT)
+    assert wait_gone([stand_in])
+    time.sleep(1.0)
+    assert alive(child)
+
+
 def test_stop_group_waits_then_kills() -> None:
     module = load()
     code = 'trap "" TERM; echo ready; sleep 300 & wait'
@@ -225,3 +257,12 @@ def test_makefile_runs_provider_targets_through_the_guard() -> None:
     assert "TF = python3 scripts/tf_guard.py -chdir=infra\n" in makefile
     for target in ["init -backend=false -input=false", "validate", "test"]:
         assert f"\t$(TF) {target}\n" in makefile
+
+
+@pytest.mark.parametrize("name", ["README.md", "docs/spec.md"])
+def test_docs_name_the_guard_and_its_wait(name: str) -> None:
+    text = (ROOT / name).read_text(encoding="utf-8")
+    assert "start terraform through `scripts/tf_guard.py`" in text
+    assert "`tests/test_tf_guard.py` checks this with a stand-in script" in text
+    assert load().GRACE == 5.0
+    assert "up to 5 seconds later, SIGKILL" in text
