@@ -32,7 +32,7 @@ An integer cell has one to 18 digits with an optional minus sign. Anything else,
 
 ## Not checked
 
-The month of `posting_date` is not compared with `period`. synthbiz books accruals with a posting date in the month after their period, so a clean batch has such lines, and a check would reject it. `tests/test_quality.py` asserts 22 such lines for `--seed 42 --months 12 --size small` and that the batch is not blocked. To count them, generate a batch with `python -m synthbiz generate --seed 42 --months 12 --size small --format csv --out DIR` and run `awk -F, 'NR>1 && substr($4,1,7)!=$5' DIR/journal_lines.csv | wc -l`.
+The month of `posting_date` is not compared with `period`. synthbiz books accruals with a posting date in the month after their period, so a clean batch has such lines, and a check would reject it. `tests/test_quality.py` asserts 22 such lines for `--seed 42 --months 12 --size small` and that the batch is not blocked. To see them (it prints `22 Accrual 1`, where 1 means the posting month is later), generate a batch with `python -m synthbiz generate --seed 42 --months 12 --size small --format csv --out DIR` and run `awk -F, 'NR>1 && substr($4,1,7)!=$5 {print $9, (substr($4,1,7)>$5)}' DIR/journal_lines.csv | sort | uniq -c`.
 
 ## Planted errors
 
