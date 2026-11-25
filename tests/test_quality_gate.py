@@ -157,6 +157,53 @@ def test_stale_rejected_keys_are_removed(aws, files):
     ]
 
 
+def test_report_bucket_must_be_the_lake_bucket(aws, files):
+    aws.upload(BATCH, files)
+    bad = {**event(), "report_bucket": "elsewhere"}
+    message = "report_bucket 'elsewhere' is not the configured bucket"
+    with pytest.raises(HandlerError, match=exact(message)):
+        handler(bad, None)
+    assert aws.keys(LAKE, "runs/") == []
+
+
+def test_listing_follows_every_page(aws, files):
+    aws.upload(BATCH, files)
+    for number in range(1001):
+        key = f"batches/{BATCH}/a{number:04d}.txt"
+        aws.s3.put_object(Bucket=LANDING, Key=key, Body=b"x")
+    result = handler(event(), None)
+    assert result["passed"] is True
+    assert result["counts"]["checks"] > len(TABLES)
+
+
+def test_stale_cleanup_follows_every_page(aws, files):
+    bad = {**files, "journal_lines.csv": unbalance(files["journal_lines.csv"])}
+    aws.upload(BATCH, bad)
+    for number in range(1001):
+        key = f"rejected/{BATCH}/old{number:04d}.csv"
+        aws.s3.put_object(Bucket=LANDING, Key=key, Body=b"x")
+    handler(event(), None)
+    copied = aws.keys(LANDING, f"rejected/{BATCH}/")
+    assert len(copied) == len(TABLES) + 1
+    assert not any("/old" in key for key in copied)
+
+
+def test_stream_is_closed_when_reading_fails(aws, files):
+    aws.upload(BATCH, files)
+    streams = []
+
+    def broken(stream, table):
+        streams.append(stream)
+        raise LandingError("broken")
+        yield {}
+
+    with mock.patch("ledgerpipe.handlers.quality_gate.read_table", broken):
+        result = handler(event(), None)
+    assert result["error"] == "broken"
+    assert len(streams) == 1
+    assert streams[0].closed is True
+
+
 def test_long_read_error_is_cut_in_the_report(aws, files):
     aws.upload(BATCH, files)
     long = LandingError("x" * 500)

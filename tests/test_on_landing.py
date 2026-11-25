@@ -144,6 +144,15 @@ def test_other_key_is_rejected(aws):
     )
 
 
+@pytest.mark.parametrize(
+    "key", ["batches/a/manifest.json.bak", "batches/a/manifest.json/x"]
+)
+def test_key_must_match_in_full(aws, key):
+    bad = event()
+    bad["detail"]["object"]["key"] = key
+    fails(bad, f"key {key!r} is not batches/<batch_id>/manifest.json")
+
+
 def test_wrong_detail_type(aws):
     bad = {**event(), "detail-type": "Object Deleted"}
     fails(bad, "detail-type must be 'Object Created'")
@@ -184,6 +193,11 @@ def test_manifest_at_the_size_limit_is_read(aws):
 def test_missing_environment(aws, monkeypatch):
     monkeypatch.delenv("STATE_MACHINE_ARN")
     fails(event(), "environment variable STATE_MACHINE_ARN is not set")
+
+
+def test_missing_lake_bucket(aws, monkeypatch):
+    monkeypatch.delenv("LAKE_BUCKET")
+    fails(event(), "environment variable LAKE_BUCKET is not set")
 
 
 @pytest.mark.parametrize(
