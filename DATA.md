@@ -8,4 +8,4 @@ Check the tag: `gh api repos/mehmetsean/synthbiz/git/refs/tags/v0.2.0 -q .object
 
 Check the pin: `tests/test_scaffold.py` compares the commit in this file with pyproject.toml. By hand: `grep synthbiz pyproject.toml` shows the same commit hash.
 
-No real ledger, bank or company data is used or stored. Any example file is planned to carry the same all rights reserved notice as the code.
+No real ledger, bank or company data is used or stored. The run report pages written by `make demo` carry the same all rights reserved notice as the code, checked by `tests/test_demo_report.py`.

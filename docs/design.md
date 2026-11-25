@@ -1,10 +1,10 @@
 # Design
 
-Status: early build. This file describes the planned design. The full behavior is in [spec.md](spec.md).
+Status: first version, not released. Every step of the build plan is built and none of it has run on a real AWS account. The full behavior is in [spec.md](spec.md).
 
 ## Problem
 
-A reader who wants a tested, least privilege AWS layout for ledger data, with accounting checks before load and a cost estimate per run, has to build it from scratch. ledgerpipe-aws is planned to be one example that can be checked without an AWS account.
+A reader who wants a tested, least privilege AWS layout for ledger data, with accounting checks before load and a cost estimate per run, has to build it from scratch. ledgerpipe-aws is one example that can be checked without an AWS account.
 
 ## Constraints
 
@@ -38,11 +38,56 @@ A reader who wants a tested, least privilege AWS layout for ledger data, with ac
   - `handlers.clients.OVERRIDES` is a test hook and is never set in handler code. boto3 is provided by the Lambda Python runtime and is not packaged.
   - IAM needs: `states:StartExecution` and `states:DescribeExecution`; `s3:GetObject` (HEAD included, with `ChecksumMode`) on `batches/*` and `s3:ListBucket` on `batches/*` for `on_landing` and `quality_gate`; `s3:PutObject` on `runs/*` in the report bucket; `s3:PutObject` and `s3:DeleteObject` on `rejected/*`, `s3:ListBucket` on `rejected/*` and `s3:GetObject` on `batches/*` as the copy source for `quality_gate`. `copy_to_bronze` needs `s3:GetObject` on `batches/*` (HEAD and the copy source) and `s3:PutObject` on `bronze/*`. `swap_silver` needs `s3:ListBucket` on `silver/*`, `s3:PutObjectTagging` on `silver/*`, `glue:GetTable`, `glue:UpdateTable`, `glue:GetPartitions`, `glue:BatchCreatePartition` and `glue:BatchUpdatePartition` on the silver tables. The roles are built; see [iam.md](iam.md) for the exact lists.
 
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph landing_zone[Landing]
+    L[landing bucket: batch CSV files and manifest.json]
+  end
+  EB[EventBridge rule on the manifest object]
+  OL[on_landing]
+  subgraph sm[Step Functions ledgerpipe-run]
+    QG[QualityGate]
+    QC{QualityChoice}
+    RR[ReportRejected]
+    CB[CopyToBronze]
+    TR[Transform]
+    SS[SwapSilver]
+    CV[CreateViews]
+    RS[ReportSucceeded]
+    RF[ReportFailed]
+  end
+  subgraph lake_zone[Lake bucket and Glue catalog]
+    BR[bronze: CSV copy]
+    SI[silver: Parquet]
+    GO[gold views in Athena]
+    RP[runs/batch_id: quality.json and report.json]
+  end
+  L --> EB --> OL --> QG --> QC
+  QC -- error-level failure --> RR
+  QC -- clean --> CB --> TR --> SS --> CV --> RS
+  CB --> BR
+  TR -- Glue job glue_job.py --> SI
+  SS --> SI
+  CV --> GO
+  QG --> RP
+  RR --> RP
+  RS --> RP
+  RF --> RP
+  CB -. error .-> RF
+  TR -. error .-> RF
+  SS -. error .-> RF
+  CV -. error .-> RF
+```
+
+Layers: landing holds the CSV files as synthbiz wrote them, bronze is a copy of those files, silver is typed Parquet written by the Glue job, and gold is seven Athena views over silver. The handlers are `on_landing` (trigger), `quality_gate`, `copy_to_bronze`, `swap_silver` and `run_report`; `Transform` is the Glue job and `CreateViews` runs the files in `sql/gold` as Athena queries. A failure of a state ends in `ReportFailed` and then the `RunFailed` state, and a rejected batch ends in `ReportRejected` and then the `Rejected` state. The state names come from `infra/statemachine/ledgerpipe-run.asl.json.tftpl`; `tests/test_orchestration_doc.py` checks the state list in [orchestration.md](orchestration.md) against that file, and this diagram is not checked by a test.
+
 ## Gold SQL
 
 Problem: the gold views are meant for Athena, which cannot run in this repo. Options: (a) run the SQL in DuckDB, which executes it over the same Parquet files; (b) transpile with sqlglot and compare text, which proves nothing about results. Chosen: (a) for results and sqlglot with the Trino dialect as a syntax check only. To stay close to both engines the files use `CAST`, `date_diff('day', ...)`, `INTERVAL '1' MONTH`, window sums and `CASE`, with no engine specific functions. Costs: the dialects still differ, so a DuckDB pass is not a Trino pass.
 
-The trial balance groups journal lines by account and period; aging joins every invoice dated on or before each month end and filters open ones, cost months x invoices. Gold views use an inner join to the chart of accounts, so a line with an unknown account is left out; the quality gate is planned to run the quality checks before any load, and today `foreign_key_resolves` already flags such a line. Check: `.venv/bin/pytest --no-cov tests/test_gold.py tests/test_transform.py tests/test_quality.py`.
+The trial balance groups journal lines by account and period; aging joins every invoice dated on or before each month end and filters open ones, cost months x invoices. Gold views use an inner join to the chart of accounts, so a line with an unknown account is left out; the quality gate runs the quality checks before any load, and the error-level check `foreign_key_resolves` flags such a line. Check: `.venv/bin/pytest --no-cov tests/test_gold.py tests/test_transform.py tests/test_quality.py`.
 
 ## Caller duties
 

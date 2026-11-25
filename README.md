@@ -8,7 +8,7 @@ tested, least privilege layout for finance data, and for trainers who need a run
 with known planted errors. Every check runs on this machine with no AWS account, and nothing
 here has run on a real AWS account.
 
-Status: version 0.1.0, not released. Every step of the build plan in
+Status: first version, not released. Every step of the build plan in
 [docs/spec.md](docs/spec.md) is built. Items that spec marks as planned are not built. Built:
 
 - Python modules: the table schema copied from synthbiz, the landing CSV reader, the batch
