@@ -1,0 +1,368 @@
+import csv
+import json
+import os
+import re
+from decimal import Decimal
+
+import pytest
+
+from demo_helpers import ROOT, flow, report
+from ledgerpipe import cost, quality
+from ledgerpipe.handlers import clients
+from ledgerpipe.handlers.common import HandlerError
+from ledgerpipe.planting import Counts
+from ledgerpipe.schema import TABLES
+
+PASS_PATH = [
+    "QualityGate",
+    "QualityChoice",
+    "CopyToBronze",
+    "Transform",
+    "SwapSilver",
+    "GoldQueries",
+    "CreateViews",
+    "CreateViews/CreateView",
+    "CreateViews/ViewCreated",
+    "ReportSucceeded",
+    "Succeeded",
+]
+REJECT_PATH = ["QualityGate", "QualityChoice", "ReportRejected", "Rejected"]
+TIED = ("ap_invoices", "ap_payments", "ar_invoices", "ar_receipts")
+GOLD_NAMES = [
+    "dim_account",
+    "fct_gl_line",
+    "fct_trial_balance_monthly",
+    "rpt_income_statement_monthly",
+    "rpt_balance_sheet_monthly",
+    "rpt_ar_aging",
+    "rpt_ap_aging",
+]
+
+
+def read_csv(folder):
+    tables = {}
+    for name in TABLES:
+        with (folder / f"{name}.csv").open(encoding="utf-8", newline="") as stream:
+            tables[name] = list(csv.DictReader(stream))
+    return tables
+
+
+@pytest.fixture(scope="module")
+def clean(tmp_path_factory):
+    folder = flow.generate(tmp_path_factory.mktemp("direct") / "batch")
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    return read_csv(folder), sorted(manifest["files"])
+
+
+@pytest.fixture(scope="module")
+def accepted(tmp_path_factory):
+    return flow.run_batch(False, tmp_path_factory.mktemp("accepted"))
+
+
+@pytest.fixture(scope="module")
+def rejected(tmp_path_factory):
+    return flow.run_batch(True, tmp_path_factory.mktemp("rejected"))
+
+
+def states(run):
+    return [step.state for step in run.report.steps]
+
+
+def failed(run):
+    return {
+        (c.name, c.table): (c.failed_rows, c.sample_ids)
+        for c in run.report.checks
+        if c.failed_rows > 0
+    }
+
+
+def calls(run):
+    return dict(run.report.api_calls)
+
+
+def test_accepted_run_reaches_the_success_state(accepted):
+    made = accepted.report
+    assert made.status == "succeeded"
+    assert made.batch_id == "demo-accepted"
+    assert made.landing_status == "started"
+    assert re.fullmatch(r"batch-demo-accepted-[0-9a-f]{12}", made.execution_name)
+    assert states(accepted) == PASS_PATH
+    assert accepted.planted is None
+    assert made.planted == ()
+    assert made.error == ""
+
+
+def test_accepted_row_counts_equal_a_direct_count(accepted, clean):
+    tables, _ = clean
+    assert [r.table for r in accepted.report.row_counts] == list(TABLES)
+    for row in accepted.report.row_counts:
+        direct = len(tables[row.table])
+        assert direct > 0
+        assert row.landing == str(direct)
+        assert row.silver == str(direct)
+
+
+def test_accepted_check_results_equal_a_direct_run(accepted, clean):
+    tables, _ = clean
+    direct = quality.run_checks(tables)
+    made = accepted.report
+    assert [
+        (c.name, c.table, c.severity, c.failed_rows, c.sample_ids) for c in direct
+    ] == [
+        (c.name, c.table, c.severity, c.failed_rows, c.sample_ids) for c in made.checks
+    ]
+    warned = [c for c in direct if c.failed_rows > 0 and c.severity == "warn"]
+    assert len(direct) > 0
+    assert made.checks_run == len(direct)
+    assert made.blocking == 0
+    assert made.warnings == len(warned) == 1
+    assert list(failed(accepted)) == [("duplicate_payment", "ap_payments")]
+
+
+def test_accepted_cost_equals_a_direct_estimate(accepted):
+    made = accepted.report
+    direct = cost.as_dict(cost.estimate(accepted.usage, cost.load_prices()))
+    assert direct["label"] == made.cost_label
+    assert made.run_total == direct["run_total"]
+    assert Decimal(made.run_total) > 0
+    assert [report.CostLine(**item) for item in direct["items"]] == list(
+        made.cost_lines
+    )
+    assert [report.CostLine(**item) for item in direct["fixed_monthly"]] == list(
+        made.fixed_lines
+    )
+    assert [line.name for line in made.fixed_lines] == ["kms_key"]
+
+
+def test_accepted_usage_counts_are_the_hand_counts(accepted, clean):
+    _, files = clean
+    usage = accepted.usage
+    seconds = {step.state: step.seconds for step in accepted.report.steps}
+    tables = len(TABLES)
+    assert tables == 10
+    assert len(files) == 14
+    assert flow.MONTHS == 3
+    assert usage.lambda_requests == 5
+    assert usage.sfn_transitions == 11 + 7 - 1
+    assert len(usage.athena_bytes) == 7
+    assert len(set(usage.athena_bytes)) == 1
+    assert usage.athena_bytes[0] > 0
+    assert usage.glue_dpu_seconds == Decimal(seconds["Transform"]) * Decimal("0.0625")
+    assert usage.glue_dpu_seconds > 0
+    assert usage.lambda_gb_seconds > 0
+    assert calls(accepted) == {
+        "PutObject": len(files) + 1 + 1 + (tables - 1) + flow.MONTHS,
+        "CopyObject": tables,
+        "GetObject": 1 + tables + tables,
+        "HeadObject": len(files) + tables,
+        "ListObjectsV2": 1 + tables,
+    }
+    assert usage.s3_gets == 21 + 24
+    assert usage.s3_puts == 28 + 10 + 11
+
+
+def test_memory_sizes_match_the_terraform():
+    text = (ROOT / "infra/modules/compute/main.tf").read_text(encoding="utf-8")
+    found = {
+        name: int(size)
+        for name, size in re.findall(r"(\w+)\s*= \{ memory = (\d+),", text)
+    }
+    assert len(found) == 5
+    assert found == flow.MEMORY_MB
+    assert set(flow.LAMBDA_STATES.values()) | {"on_landing"} == set(found)
+    capacity = re.search(r"max_capacity\s*=\s*([0-9.]+)", text)
+    assert capacity and Decimal(capacity.group(1)) == flow.GLUE_DPU
+
+
+def test_usage_notes_name_the_dpu_share():
+    assert any(f"{flow.GLUE_DPU} DPU" in note for note in flow.USAGE_NOTES)
+
+
+def test_accepted_gold_previews(accepted, clean):
+    tables, _ = clean
+    views = accepted.report.previews
+    assert [view.name for view in views] == GOLD_NAMES
+    assert len(flow.gold_files()) == len(GOLD_NAMES)
+    totals = {view.name: view.total for view in views}
+    assert totals["dim_account"] == len(tables["chart_of_accounts"])
+    assert totals["fct_gl_line"] == len(tables["journal_lines"])
+    assert totals["rpt_income_statement_monthly"] == flow.MONTHS
+    for view in views:
+        assert 0 < len(view.rows) == min(view.total, flow.PREVIEW_ROWS)
+        assert all(len(row) == len(view.columns) for row in view.rows)
+    first = views[0]
+    accounts = sorted(tables["chart_of_accounts"], key=lambda r: r["account_id"])
+    assert first.columns[0] == "account_id"
+    assert [row[0] for row in first.rows] == [
+        r["account_id"] for r in accounts[: flow.PREVIEW_ROWS]
+    ]
+
+
+def test_accepted_timings(accepted):
+    for step in accepted.report.steps:
+        if step.state in flow.RAN:
+            assert step.ran == flow.RAN[step.state]
+            assert float(step.seconds) >= 0
+        else:
+            assert (step.ran, step.seconds) == ("no task", "")
+    assert float(accepted.report.seconds) > 0
+    assert accepted.report.started_at < accepted.report.finished_at
+
+
+def test_every_task_state_of_the_file_has_a_stand_in():
+    defn = flow.definition()
+    tasks = {n for n, s in defn["States"].items() if s["Type"] == "Task"}
+    inner = defn["States"]["CreateViews"]["ItemProcessor"]["States"]
+    tasks |= {f"CreateViews/{n}" for n, s in inner.items() if s["Type"] == "Task"}
+    assert tasks == set(flow.RAN)
+    assert set(flow.LAMBDA_STATES) | {"Transform", flow.VIEW_STATE} == tasks
+
+
+def test_rejected_run_takes_the_rejected_path(rejected):
+    made = rejected.report
+    assert made.status == "rejected"
+    assert made.batch_id == "demo-rejected"
+    assert states(rejected) == REJECT_PATH
+    assert made.previews == ()
+    assert [r.silver for r in made.row_counts] == ["not loaded"] * len(TABLES)
+    assert rejected.usage.athena_bytes == ()
+    assert rejected.usage.glue_dpu_seconds == 0
+    assert rejected.usage.lambda_requests == 3
+    assert rejected.usage.sfn_transitions == 4
+
+
+def test_rejected_report_has_exactly_the_planted_counts(rejected, clean):
+    tables, _ = clean
+    planted = rejected.planted
+    assert flow.PLANTED == Counts(1, 1, 1, 1, 1)
+    for ids in (
+        planted.unbalanced,
+        planted.orphan_fk,
+        planted.duplicate_pk,
+        planted.bad_period,
+        planted.negative_cents,
+    ):
+        assert len(ids) == 1
+    tied = {("ap_invoices", planted.negative_cents[0])}
+    for name in TIED:
+        key = TABLES[name].primary_key[0]
+        tied |= {
+            (name, row[key])
+            for row in tables[name]
+            if row["je_id"] in planted.unbalanced
+        }
+    by_table = {}
+    for name, row_id in sorted(tied):
+        by_table.setdefault(name, []).append(row_id)
+    expected = {
+        ("entry_balanced", "journal_lines"): (1, planted.unbalanced),
+        ("foreign_key_resolves", "journal_lines"): (1, planted.orphan_fk),
+        ("primary_key_unique", "customers"): (1, planted.duplicate_pk),
+        ("period_format", "journal_lines"): (1, planted.bad_period),
+        ("amount_not_negative", "ap_invoices"): (1, planted.negative_cents),
+        ("duplicate_payment", "ap_payments"): (1, ("APP-000020",)),
+    }
+    for name, ids in by_table.items():
+        expected[("subledger_ties_to_entry", name)] = (len(ids), tuple(ids))
+    assert failed(rejected) == expected
+    assert rejected.report.blocking == 5 + len(by_table)
+    assert rejected.report.warnings == 1
+    assert rejected.report.planted == (
+        ("unbalanced entry", planted.unbalanced[0]),
+        ("orphan foreign key", planted.orphan_fk[0]),
+        ("duplicate primary key", planted.duplicate_pk[0]),
+        ("bad period", planted.bad_period[0]),
+        ("negative amount", planted.negative_cents[0]),
+    )
+
+
+def test_rejected_landing_rows_show_the_duplicated_customer(rejected, clean):
+    tables, _ = clean
+    rows = {r.table: r.landing for r in rejected.report.row_counts}
+    assert rows["customers"] == str(len(tables["customers"]) + 1)
+    assert rows["journal_lines"] == str(len(tables["journal_lines"]))
+
+
+def test_rejected_page_shows_the_planted_ids(rejected):
+    text = report.render(rejected.report)
+    assert '<span class="badge fail">rejected</span>' in text
+    for _, ids in rejected.report.planted:
+        assert f'<td class="txt">{ids}</td>' in text
+    assert "No gold view was built" in text
+
+
+def test_accepted_page_shows_the_numbers(accepted):
+    text = report.render(accepted.report)
+    assert '<span class="badge pass">succeeded</span>' in text
+    assert f'<td class="num">{accepted.report.run_total}</td>' in text
+    for row in accepted.report.row_counts:
+        cells = f'<td class="num">{row.landing}</td><td class="num">{row.silver}</td>'
+        assert f'<td class="txt">{row.table}</td>{cells}' in text
+
+
+def test_run_leaves_no_environment_or_client_behind(accepted):
+    for name in flow.ENV_NAMES:
+        assert name not in os.environ
+    assert clients.OVERRIDES == {}
+
+
+def test_failed_transform_takes_the_failure_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(flow.glue_job, "main", lambda argv: 1)
+    run = flow.run_batch(False, tmp_path)
+    assert run.report.status == "failed"
+    assert states(run) == [
+        "QualityGate",
+        "QualityChoice",
+        "CopyToBronze",
+        "Transform",
+        "ReportFailed",
+        "RunFailed",
+    ]
+    assert run.report.previews == ()
+    assert run.report.checks_run == len(run.report.checks) > 0
+    assert run.usage.athena_bytes == ()
+    assert run.usage.lambda_requests == 4
+
+
+def test_failed_quality_gate_reports_without_counts(tmp_path, monkeypatch):
+    def broken(event):
+        raise HandlerError("stopped on purpose")
+
+    monkeypatch.setattr(flow.steps, "run_quality_gate", broken)
+    monkeypatch.setenv("LAKE_BUCKET", "kept-value")
+    run = flow.run_batch(False, tmp_path)
+    assert run.report.status == "failed"
+    assert states(run) == ["QualityGate", "ReportFailed", "RunFailed"]
+    assert run.report.checks == ()
+    assert (run.report.checks_run, run.report.blocking, run.report.warnings) == (
+        0,
+        0,
+        0,
+    )
+    assert os.environ["LAKE_BUCKET"] == "kept-value"
+    assert "LANDING_BUCKET" not in os.environ
+
+
+def test_incomplete_landing_stops_the_run(tmp_path, monkeypatch):
+    real = flow.upload
+
+    def short(s3, batch_id, folder):
+        real(s3, batch_id, folder)
+        s3.delete_object(Bucket=flow.LANDING, Key=f"batches/{batch_id}/vendors.csv")
+
+    monkeypatch.setattr(flow, "upload", short)
+    with pytest.raises(
+        flow.TaskFailed, match="^the landing check ended as incomplete$"
+    ):
+        flow.run_batch(False, tmp_path)
+    assert clients.OVERRIDES == {}
+
+
+def test_generator_failure_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(flow, "synthbiz_main", lambda args: 2)
+    with pytest.raises(flow.TaskFailed, match="^synthbiz ended with exit code 2$"):
+        flow.generate(tmp_path / "batch")
+
+
+def test_quoted_path_doubles_a_quote(tmp_path):
+    assert flow._quoted(tmp_path / "it's") == "'" + str(tmp_path) + "/it''s'"
