@@ -41,7 +41,7 @@ One role per function, one for the Glue job and one for the state machine, each 
 
 Every role that reads or writes an encrypted bucket has one `kms` statement on the key of the storage module, with `kms:Decrypt` and `kms:GenerateDataKey` (`on_landing` only `Decrypt`, `run_report` only `GenerateDataKey`). `swap_silver` has none, because it lists keys and sets tags and reads no object data. The key policy delegates these actions to IAM (see above).
 
-The test `infra/tests/iam.tftest.hcl` pins the exact set of actions of every role, so an added or removed action fails it. `s3:PutObjectTagging` and `s3:GetObjectTagging` on the copy roles are there because `CopyObject` copies the tags of the source by default; this was not checked against a real copy.
+The test `infra/tests/iam.tftest.hcl` pins the exact set of actions of every role, so an added or removed action fails it. `s3:PutObjectTagging` and `s3:GetObjectTagging` on the copy roles are a precaution, because a copy can carry the tags of the source. Whether the copy needs them was not checked on AWS.
 
 ### Wildcards in role policies
 
@@ -56,7 +56,7 @@ Every resource or condition value with a `*` in the role policies is in this tab
 | `/code/*` | lake object ARN | The Glue job reads its script and zip. The two file names are fixed, but the prefix keeps a new wheel readable. |
 | `/silver/*` | lake object ARN | One folder per table and batch, and the old ones that swap_silver tags. |
 | `/results/*` | results bucket object ARN | Athena writes one file per query. |
-| `:*` | log stream ARN of a log group, and the executions of the state machine | CloudWatch Logs needs the log group ARN with `:*` for streams, which AWS creates at run time (https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/iam-access-control-overview-cwl.html). `states:DescribeExecution` takes an execution ARN, and the execution names are made at run time. |
+| `:*` | log stream ARN of a log group, and the executions of the state machine | The log stream names are made at run time, so the policy names the log group and all of its streams. `states:DescribeExecution` takes an execution ARN, and the execution names are made at run time. |
 | `/*` | gold table ARNs | The gold views are created by the state machine, not by Terraform, so the names are not known (see design.md). Limited to database `ledger_gold`. |
 | `batches/*` | `s3:prefix` condition of `s3:ListBucket` | Limits listing to the prefix. |
 | `rejected/*` | `s3:prefix` condition of `s3:ListBucket` | Same. |
