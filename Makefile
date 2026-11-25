@@ -1,4 +1,4 @@
-.PHONY: setup lint types test glue39 airflow-check tf-init tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins bench bench-quick reproduce all
+.PHONY: setup lint types test glue39 airflow-check tf-init tf-fmt tf-validate tf-test tf-guard-check tf-catalog-check tflint checkov pins bench bench-quick reproduce all
 
 GLUE39_TESTS = tests/test_landing.py tests/test_manifest.py tests/test_planting.py tests/test_checksum.py
 GLUE39_SOURCES = src/ledgerpipe/glue_job.py src/ledgerpipe/transform.py src/ledgerpipe/handlers/clients.py src/ledgerpipe/handlers/common.py
@@ -46,6 +46,9 @@ tf-validate: tf-init
 
 tf-test: tf-init
 	$(TF) test
+
+tf-guard-check: tf-init
+	python3 scripts/tf_guard_check.py
 
 tf-catalog-check:
 	PYTHONPATH=src python3 scripts/gen_catalog_tables.py --check

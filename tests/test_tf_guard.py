@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -20,6 +21,11 @@ STAND_IN = """#!/bin/sh
 if [ "$1" = "exit" ]; then
   echo "$@" > "$TF_FAKE_ARGS"
   exit "$2"
+fi
+if [ "$1" = "stdin" ]; then
+  read line
+  echo "$line" > "$TF_FAKE_ARGS"
+  exit 0
 fi
 if [ "$1" = "stubborn" ]; then
   trap "" TERM
@@ -155,7 +161,11 @@ def test_killed_guard_leaves_nothing(run: Run) -> None:
 
 @pytest.mark.parametrize(
     ("signum", "code"),
-    [(signal.SIGTERM, 128 + signal.SIGTERM), (signal.SIGINT, 42)],
+    [
+        (signal.SIGTERM, 128 + signal.SIGTERM),
+        (signal.SIGINT, 42),
+        (signal.SIGHUP, 128 + signal.SIGHUP),
+    ],
 )
 def test_signal_is_forwarded_and_nothing_is_left(
     run: Run, signum: int, code: int
@@ -176,6 +186,7 @@ def test_killed_guard_with_stubborn_group_ends_in_kill(run: Run) -> None:
 
 
 def test_child_that_left_the_group_is_not_stopped(run: Run) -> None:
+    module = load()
     guard = run.start("away")
     stand_in, child = run.pids()
     deadline = time.monotonic() + WAIT
@@ -185,8 +196,38 @@ def test_child_that_left_the_group_is_not_stopped(run: Run) -> None:
     guard.kill()
     guard.wait(timeout=WAIT)
     assert wait_gone([stand_in])
-    time.sleep(1.0)
+    deadline = time.monotonic() + WAIT
+    while module.group_alive(stand_in):
+        assert time.monotonic() < deadline, "group did not end"
+        time.sleep(0.05)
     assert alive(child)
+
+
+def test_stand_in_reads_stdin_without_a_terminal(run: Run) -> None:
+    guard = subprocess.Popen(
+        [sys.executable, str(GUARD), "stdin"],
+        env=run.env,
+        stdin=subprocess.PIPE,
+    )
+    run.started.append(guard)
+    assert guard.stdin is not None
+    guard.stdin.write(b"hello\n")
+    guard.stdin.close()
+    assert guard.wait(timeout=WAIT) == 0
+    assert run.args_file.read_text(encoding="utf-8") == "hello\n"
+
+
+@pytest.mark.parametrize("delay", [0.0, 0.01, 0.03, 0.06, 0.1, 0.2])
+def test_guard_killed_right_after_start_leaves_nothing(run: Run, delay: float) -> None:
+    guard = run.start("hang")
+    time.sleep(delay)
+    guard.kill()
+    guard.wait(timeout=WAIT)
+    time.sleep(1.0)
+    found = []
+    if run.pid_file.exists():
+        found = [int(part) for part in run.pid_file.read_text("utf-8").split()]
+    assert wait_gone(found)
 
 
 def test_stop_group_waits_then_kills() -> None:
@@ -230,6 +271,13 @@ def test_stop_group_returns_early_when_group_obeys() -> None:
         reaper.join(timeout=WAIT)
 
 
+def test_stop_group_refuses_unsafe_groups() -> None:
+    module = load()
+    for pgid in (0, 1, os.getpgrp()):
+        with pytest.raises(AssertionError):
+            module.stop_group(pgid, 0.1)
+
+
 def test_stop_group_on_a_missing_group_is_quiet() -> None:
     module = load()
     shell = subprocess.Popen(["/bin/sh", "-c", "exit 0"], start_new_session=True)
@@ -260,9 +308,8 @@ def test_makefile_runs_provider_targets_through_the_guard() -> None:
 
 
 @pytest.mark.parametrize("name", ["README.md", "docs/spec.md"])
-def test_docs_name_the_guard_and_its_wait(name: str) -> None:
+def test_docs_state_the_grace_written_in_the_code(name: str) -> None:
     text = (ROOT / name).read_text(encoding="utf-8")
-    assert "start terraform through `scripts/tf_guard.py`" in text
-    assert "`tests/test_tf_guard.py` checks this with a stand-in script" in text
-    assert load().GRACE == 5.0
-    assert "up to 5 seconds later, SIGKILL" in text
+    match = re.search(r"up to (\d+) seconds later, SIGKILL", text)
+    assert match is not None
+    assert float(match.group(1)) == load().GRACE

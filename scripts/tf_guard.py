@@ -1,4 +1,5 @@
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,11 +29,15 @@ def signal_group(pgid: int, signum: int) -> None:
 
 
 def stop_group(pgid: int, grace: float) -> None:
+    assert pgid > 1 and pgid != os.getpgrp()
+    if not group_alive(pgid):
+        return
     signal_group(pgid, signal.SIGTERM)
     deadline = time.monotonic() + grace
     while group_alive(pgid) and time.monotonic() < deadline:
         time.sleep(POLL)
-    signal_group(pgid, signal.SIGKILL)
+    if group_alive(pgid):
+        signal_group(pgid, signal.SIGKILL)
 
 
 def watch(guard_pid: int, pgid: int) -> None:
@@ -58,18 +63,26 @@ def start_watcher(tf_pid: int) -> None:
 
 def main(argv: list[str]) -> int:
     name = os.environ.get("TF_GUARD_BIN") or "terraform"
-    try:
-        child = subprocess.Popen([name, *argv], start_new_session=True)
-    except OSError:
+    if shutil.which(name) is None:
         print("tf_guard: could not start the terraform command", file=sys.stderr)
         return 127
+    read_end, write_end = os.pipe()
+    gate = f'read go <&{read_end} || exit 1; exec {read_end}<&-; exec "$@"'
+    child = subprocess.Popen(
+        ["/bin/sh", "-c", gate, "sh", name, *argv],
+        start_new_session=True,
+        pass_fds=(read_end,),
+    )
+    os.close(read_end)
     start_watcher(child.pid)
+    os.write(write_end, b"go\n")
+    os.close(write_end)
 
     def forward(signum: int, frame: Optional[FrameType]) -> None:
         child.send_signal(signum)
 
-    signal.signal(signal.SIGINT, forward)
-    signal.signal(signal.SIGTERM, forward)
+    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, forward)
     code = child.wait()
     return 128 - code if code < 0 else code
 
