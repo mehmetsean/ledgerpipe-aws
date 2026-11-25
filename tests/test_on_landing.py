@@ -155,8 +155,11 @@ def test_missing_manifest_object(aws):
 
 def test_bad_manifest_json(aws):
     put_manifest_bytes(aws, b"{")
-    with pytest.raises(HandlerError, match="^manifest is not valid JSON: "):
-        handler(event(), None)
+    fails(
+        event(),
+        "manifest is not valid JSON: "
+        "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+    )
 
 
 def test_manifest_not_utf8(aws):
@@ -171,8 +174,11 @@ def test_manifest_too_large(aws):
 
 def test_manifest_at_the_size_limit_is_read(aws):
     put_manifest_bytes(aws, b" " * 1_000_000)
-    with pytest.raises(HandlerError, match="^manifest is not valid JSON: "):
-        handler(event(), None)
+    fails(
+        event(),
+        "manifest is not valid JSON: "
+        "Expecting value: line 1 column 1000001 (char 1000000)",
+    )
 
 
 def test_missing_environment(aws, monkeypatch):
@@ -180,19 +186,49 @@ def test_missing_environment(aws, monkeypatch):
     fails(event(), "environment variable STATE_MACHINE_ARN is not set")
 
 
-DENIED = r"^An error occurred \(AccessDenied\) when calling the {} operation: Unknown$"
-
-
 @pytest.mark.parametrize(
     "method, operation", [("head_object", "HeadObject"), ("get_object", "GetObject")]
 )
-def test_other_s3_errors_are_not_hidden(aws, method, operation):
+def test_other_s3_errors_become_short_handler_errors(aws, method, operation):
     aws.upload(BATCH, FILES)
-    denied = ClientError({"Error": {"Code": "AccessDenied"}}, operation)
+    message = "denied for arn:aws:iam::123456789012:role/x"
+    denied = ClientError(
+        {"Error": {"Code": "AccessDenied", "Message": message}}, operation
+    )
     with mock.patch.object(aws.s3, method, side_effect=denied):
-        with pytest.raises(ClientError, match=DENIED.format(operation)):
-            handler(event(), None)
+        fails(event(), f"AWS call {operation} failed: AccessDenied")
     assert aws.executions() == []
+
+
+def test_step_functions_errors_become_handler_errors(aws):
+    aws.upload(BATCH, FILES)
+    denied = ClientError({"Error": {"Code": "AccessDeniedException"}}, "StartExecution")
+    with mock.patch.object(aws.sfn, "start_execution", side_effect=denied):
+        fails(event(), "AWS call StartExecution failed: AccessDeniedException")
+
+
+def test_landing_bucket_must_match_the_environment(aws, monkeypatch):
+    aws.upload(BATCH, FILES)
+    monkeypatch.setenv("LANDING_BUCKET", "other-bucket")
+    fails(
+        event(),
+        f"landing bucket {LANDING!r} is not the configured bucket",
+    )
+    assert aws.executions() == []
+    monkeypatch.setenv("LANDING_BUCKET", LANDING)
+    assert handler(event(), None)["status"] == "started"
+
+
+def test_closed_execution_with_the_same_name_is_a_duplicate(aws):
+    aws.upload(BATCH, FILES)
+    first = handler(event(), None)
+    aws.sfn.stop_execution(executionArn=first["execution_arn"])
+    status = aws.sfn.describe_execution(executionArn=first["execution_arn"])["status"]
+    assert status == "ABORTED"
+    second = handler(event(), None)
+    assert second["status"] == "duplicate"
+    assert second["execution_name"] == first["execution_name"]
+    assert len(aws.executions()) == 1
 
 
 def test_default_client_factory(aws, monkeypatch):

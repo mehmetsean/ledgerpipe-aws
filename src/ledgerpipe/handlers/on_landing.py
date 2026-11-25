@@ -11,7 +11,9 @@ from ledgerpipe.checksum import ChecksumError, sha256_hex
 from ledgerpipe.handlers.clients import get_client
 from ledgerpipe.handlers.common import (
     HandlerError,
+    aws_failure,
     check_batch_id,
+    check_bucket,
     is_missing,
     need_mapping,
     shown,
@@ -148,7 +150,15 @@ def _env(name: str) -> str:
 
 
 def handler(event: Mapping[str, Any], context: object) -> LandingResult:
+    try:
+        return _run(event)
+    except ClientError as error:
+        raise aws_failure(error) from None
+
+
+def _run(event: Mapping[str, Any]) -> LandingResult:
     bucket, key = _location(event)
+    check_bucket("landing bucket", bucket, "LANDING_BUCKET")
     batch_id = _batch_id(key)
     arn = _env("STATE_MACHINE_ARN")
     lake = _env("LAKE_BUCKET")

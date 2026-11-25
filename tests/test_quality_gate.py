@@ -4,6 +4,7 @@ import json
 from unittest import mock
 
 import pytest
+from botocore.exceptions import ClientError
 from hypothesis import given, settings
 from synthbiz.cli import main
 
@@ -11,6 +12,7 @@ from conftest import LAKE, LANDING, RULE, exact
 from event_strategies import JSON
 from ledgerpipe.handlers.common import HandlerError
 from ledgerpipe.handlers.quality_gate import handler
+from ledgerpipe.landing import LandingError
 from ledgerpipe.schema import TABLES
 
 BATCH = "seed-1-small"
@@ -88,9 +90,13 @@ def test_missing_table_blocks(aws, files):
     aws.upload(BATCH, partial)
     result = handler(event(), None)
     assert result["passed"] is False
+    assert result["rejected_prefix"] == f"rejected/{BATCH}/"
     saved = report(aws)
     names = [(r["name"], r["table"]) for r in saved["results"] if r["failed_rows"]]
     assert ("table_present", "vendors") in names
+    copied = aws.keys(LANDING, f"rejected/{BATCH}/")
+    assert len(copied) == len(partial) + 1
+    assert f"rejected/{BATCH}/customers.csv" in copied
 
 
 def test_unreadable_table_blocks_with_the_reason(aws, files):
@@ -99,24 +105,90 @@ def test_unreadable_table_blocks_with_the_reason(aws, files):
     result = handler(event(), None)
     assert result["passed"] is False
     assert result["error"].startswith("vendors line 1: header mismatch")
-    assert result["counts"] == {"checks": 0, "blocking": 0, "warnings": 0}
+    assert result["counts"] == {"checks": 0, "blocking": 1, "warnings": 0}
     assert report(aws)["error"] == result["error"]
     assert aws.keys(LANDING, f"rejected/{BATCH}/")
 
 
+def duplicates(aws):
+    saved = report(aws)
+    found = [r for r in saved["results"] if r["name"] == "duplicate_payment"]
+    assert len(found) == 1
+    return found[0]
+
+
 def test_warning_does_not_block(aws, files):
+    aws.upload(BATCH, files)
+    handler(event(), None)
+    before = duplicates(aws)["failed_rows"]
     rows = list(csv.reader(io.StringIO(files["ap_payments.csv"].decode("utf-8"))))
-    rows.append(rows[1])
+    copy = list(rows[1])
+    copy[rows[0].index("payment_id")] = "PAY-DUPLICATE"
+    rows.append(copy)
     out = io.StringIO()
     csv.writer(out, lineterminator="\n").writerows(rows)
     bad = {**files, "ap_payments.csv": out.getvalue().encode("utf-8")}
     aws.upload(BATCH, bad)
     result = handler(event(), None)
-    saved = report(aws)
-    failing = {r["name"] for r in saved["results"] if r["failed_rows"] > 0}
-    assert "duplicate_payment" in failing
-    assert result["counts"]["warnings"] >= 1
-    assert result["passed"] == (result["counts"]["blocking"] == 0)
+    found = duplicates(aws)
+    assert found["severity"] == "warn"
+    assert found["failed_rows"] == before + 1
+    assert "PAY-DUPLICATE" in found["sample_ids"]
+    failing = [r for r in report(aws)["results"] if r["failed_rows"] > 0]
+    assert [r["name"] for r in failing] == ["duplicate_payment"]
+    assert result["passed"] is True
+    assert result["rejected_prefix"] == ""
+    assert result["counts"]["blocking"] == 0
+    assert result["counts"]["warnings"] == 1
+    assert aws.keys(LANDING, "rejected/") == []
+
+
+def test_stale_rejected_keys_are_removed(aws, files):
+    bad = {**files, "journal_lines.csv": unbalance(files["journal_lines.csv"])}
+    aws.upload(BATCH, bad)
+    aws.s3.put_object(Bucket=LANDING, Key=f"rejected/{BATCH}/old.csv", Body=b"x")
+    aws.s3.put_object(Bucket=LANDING, Key="rejected/other-batch/keep.csv", Body=b"x")
+    handler(event(), None)
+    copied = aws.keys(LANDING, f"rejected/{BATCH}/")
+    assert f"rejected/{BATCH}/old.csv" not in copied
+    assert f"rejected/{BATCH}/journal_lines.csv" in copied
+    assert aws.keys(LANDING, "rejected/other-batch/") == [
+        "rejected/other-batch/keep.csv"
+    ]
+
+
+def test_long_read_error_is_cut_in_the_report(aws, files):
+    aws.upload(BATCH, files)
+    long = LandingError("x" * 500)
+    with mock.patch("ledgerpipe.handlers.quality_gate.run_checks", side_effect=long):
+        result = handler(event(), None)
+    assert result["error"] == "x" * 200
+    assert report(aws)["error"] == "x" * 200
+
+
+def test_aws_errors_become_short_handler_errors(aws, files):
+    aws.upload(BATCH, files)
+    denied = ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject")
+    with mock.patch.object(aws.s3, "put_object", side_effect=denied):
+        with pytest.raises(
+            HandlerError, match=exact("AWS call PutObject failed: AccessDenied")
+        ):
+            handler(event(), None)
+
+
+def test_buckets_must_match_the_environment(aws, files, monkeypatch):
+    aws.upload(BATCH, files)
+    monkeypatch.setenv("LANDING_BUCKET", LANDING)
+    monkeypatch.setenv("LAKE_BUCKET", "other-bucket")
+    message = f"report_bucket {LAKE!r} is not the configured bucket"
+    with pytest.raises(HandlerError, match=exact(message)):
+        handler(event(), None)
+    monkeypatch.setenv("LAKE_BUCKET", LAKE)
+    monkeypatch.setenv("LANDING_BUCKET", "other-bucket")
+    message = f"landing_bucket {LANDING!r} is not the configured bucket"
+    with pytest.raises(HandlerError, match=exact(message)):
+        handler(event(), None)
+    assert aws.keys(LAKE, "runs/") == []
 
 
 def test_empty_batch_is_rejected_and_nothing_is_copied(aws):

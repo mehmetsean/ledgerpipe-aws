@@ -1,6 +1,9 @@
 import json
+import os
 from collections.abc import Mapping
 from typing import Any, TypedDict
+
+from botocore.exceptions import ClientError
 
 from ledgerpipe.manifest import BATCH_ID
 
@@ -49,3 +52,16 @@ def put_json(s3: Any, bucket: str, key: str, data: Mapping[str, Any]) -> None:
 def is_missing(error: Any) -> bool:
     code = error.response.get("Error", {}).get("Code")
     return bool(code in MISSING_CODES)
+
+
+def check_bucket(name: str, value: str, variable: str) -> str:
+    wanted = os.environ.get(variable, "")
+    if wanted and value != wanted:
+        raise HandlerError(f"{name} {shown(value)} is not the configured bucket")
+    return value
+
+
+def aws_failure(error: ClientError) -> HandlerError:
+    info = error.response.get("Error", {})
+    code = str(info.get("Code", "Unknown"))[:40]
+    return HandlerError(f"AWS call {error.operation_name} failed: {code}")

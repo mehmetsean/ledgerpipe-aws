@@ -1,6 +1,8 @@
 import json
+from unittest import mock
 
 import pytest
+from botocore.exceptions import ClientError
 from hypothesis import given, settings
 
 from conftest import LAKE, RULE, exact
@@ -41,6 +43,70 @@ def test_report_is_written(aws):
         "counts": {"checks": 42, "blocking": 0, "warnings": 3},
         "label": "Synthetic data. Decision support only.",
     }
+
+
+def test_trailing_z_is_utc(aws):
+    result = handler(
+        event(started_at="2026-11-25T10:00:00Z", finished_at="2026-11-25T10:00:07Z"),
+        None,
+    )
+    assert result["seconds"] == 7.0
+    body = aws.s3.get_object(Bucket=LAKE, Key=result["report_key"])["Body"]
+    assert json.loads(body.read())["started_at"] == "2026-11-25T10:00:00+00:00"
+
+
+@pytest.mark.parametrize("counts", ["missing", None])
+def test_failed_run_may_have_no_counts(aws, counts):
+    changes = {"status": "failed"}
+    bad = event(**changes)
+    if counts == "missing":
+        del bad["counts"]
+    else:
+        bad["counts"] = None
+    result = handler(bad, None)
+    body = aws.s3.get_object(Bucket=LAKE, Key=result["report_key"])["Body"]
+    saved = json.loads(body.read())
+    assert saved["status"] == "failed"
+    assert saved["counts"] is None
+
+
+def test_failed_run_with_counts_keeps_them(aws):
+    result = handler(event(status="failed"), None)
+    body = aws.s3.get_object(Bucket=LAKE, Key=result["report_key"])["Body"]
+    assert json.loads(body.read())["counts"] == {
+        "checks": 42,
+        "blocking": 0,
+        "warnings": 3,
+    }
+
+
+def test_failed_run_with_bad_counts_is_rejected(aws):
+    with pytest.raises(HandlerError, match=exact("counts must be an object")):
+        handler(event(status="failed", counts="x"), None)
+
+
+def test_other_statuses_need_counts(aws):
+    bad = event(status="rejected")
+    del bad["counts"]
+    with pytest.raises(HandlerError, match=exact("counts must be an object")):
+        handler(bad, None)
+
+
+def test_report_bucket_must_match_the_environment(aws, monkeypatch):
+    monkeypatch.setenv("LAKE_BUCKET", "other-bucket")
+    message = f"report_bucket {LAKE!r} is not the configured bucket"
+    with pytest.raises(HandlerError, match=exact(message)):
+        handler(event(), None)
+    assert aws.keys(LAKE, "runs/") == []
+
+
+def test_aws_errors_become_short_handler_errors(aws):
+    denied = ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject")
+    with mock.patch.object(aws.s3, "put_object", side_effect=denied):
+        with pytest.raises(
+            HandlerError, match=exact("AWS call PutObject failed: AccessDenied")
+        ):
+            handler(event(), None)
 
 
 def test_offsets_are_compared_in_utc(aws):

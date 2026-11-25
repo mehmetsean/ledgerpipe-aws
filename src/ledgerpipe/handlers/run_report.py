@@ -2,11 +2,15 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Literal, TypedDict
 
+from botocore.exceptions import ClientError
+
 from ledgerpipe.handlers.clients import get_client
 from ledgerpipe.handlers.common import (
     HandlerError,
     QualityCounts,
+    aws_failure,
     check_batch_id,
+    check_bucket,
     need_mapping,
     put_json,
     shown,
@@ -24,7 +28,7 @@ class ReportEvent(TypedDict):
     report_bucket: str
     started_at: str
     finished_at: str
-    counts: QualityCounts
+    counts: QualityCounts | None
 
 
 class ReportResult(TypedDict):
@@ -44,7 +48,9 @@ def _time(data: Mapping[str, Any], name: str) -> datetime:
     return value
 
 
-def _counts(data: Mapping[str, Any]) -> QualityCounts:
+def _counts(data: Mapping[str, Any], status: str) -> QualityCounts | None:
+    if status == "failed" and data.get("counts") is None:
+        return None
     raw = need_mapping(data.get("counts"), "counts")
     found: dict[str, int] = {}
     for name in COUNT_NAMES:
@@ -78,17 +84,27 @@ def _event(event: Mapping[str, Any]) -> ReportEvent:
     finished = _time(data, "finished_at")
     if finished < started:
         raise HandlerError("finished_at is before started_at")
+    status = _status(data)
     return {
         "batch_id": check_batch_id(text_field(data, "batch_id")),
-        "status": _status(data),
-        "report_bucket": text_field(data, "report_bucket"),
+        "status": status,
+        "report_bucket": check_bucket(
+            "report_bucket", text_field(data, "report_bucket"), "LAKE_BUCKET"
+        ),
         "started_at": started.isoformat(),
         "finished_at": finished.isoformat(),
-        "counts": _counts(data),
+        "counts": _counts(data, status),
     }
 
 
 def handler(event: Mapping[str, Any], context: object) -> ReportResult:
+    try:
+        return _run(event)
+    except ClientError as error:
+        raise aws_failure(error) from None
+
+
+def _run(event: Mapping[str, Any]) -> ReportResult:
     want = _event(event)
     started = datetime.fromisoformat(want["started_at"])
     finished = datetime.fromisoformat(want["finished_at"])
