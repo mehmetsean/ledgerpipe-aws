@@ -69,6 +69,17 @@ run "five_functions_with_the_right_handler_runtime_and_role" {
   }
 
   assert {
+    condition = jsonencode({ for k, f in aws_lambda_function.this : k => { memory_size = f.memory_size, timeout = f.timeout } }) == jsonencode({
+      on_landing     = { memory_size = 256, timeout = 60 }
+      quality_gate   = { memory_size = 512, timeout = 240 }
+      run_report     = { memory_size = 256, timeout = 30 }
+      copy_to_bronze = { memory_size = 256, timeout = 120 }
+      swap_silver    = { memory_size = 256, timeout = 240 }
+    })
+    error_message = "Memory and timeout must be pinned for each function."
+  }
+
+  assert {
     condition     = alltrue([for k, f in aws_lambda_function.this : f.timeout < 300 && f.timeout > 0])
     error_message = "A function must time out before the 300 second limit of its state."
   }

@@ -23,7 +23,7 @@ MAX_ERROR = 200
 
 
 def _args(argv: Sequence[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="ledgerpipe-transform")
+    parser = argparse.ArgumentParser(prog="ledgerpipe-transform", allow_abbrev=False)
     parser.add_argument("--batch_id", required=True)
     parser.add_argument("--landing_bucket", required=True)
     parser.add_argument("--report_bucket", required=True)

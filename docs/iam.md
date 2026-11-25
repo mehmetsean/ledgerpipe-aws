@@ -45,7 +45,7 @@ One role per function and one for the Glue job, each with an `access` policy and
 | state machine | `glue:GetDatabase`, `glue:GetTable`, `glue:CreateTable`, `glue:UpdateTable` | catalog, silver and gold databases, silver tables, gold tables |
 | state machine | `s3:GetBucketLocation`, `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:AbortMultipartUpload` | the results bucket, `results/*` |
 
-Every role that reads or writes an encrypted bucket has one `kms` statement on the key of the storage module, with `kms:Decrypt` and `kms:GenerateDataKey` (`on_landing` only `Decrypt`, `run_report` only `GenerateDataKey`). `swap_silver` has none, because it lists keys and sets tags and reads no object data. The key policy delegates these actions to IAM (see above).
+Every role that reads or writes an encrypted bucket has one `kms` statement on the key of the storage module, with `kms:Decrypt` and `kms:GenerateDataKey` (`on_landing` only `Decrypt`, `run_report` only `GenerateDataKey`). `swap_silver` has none, because it lists keys and sets tags and reads no object data. The key policy delegates these actions to IAM (see above). The action table check in `tests/test_iam_doc.py` leaves the `kms` actions out; `infra/tests/iam.tftest.hcl` pins them for every role.
 
 The test `infra/tests/iam.tftest.hcl` pins the exact set of actions of every role, so an added or removed action fails it. `s3:PutObjectTagging` and `s3:GetObjectTagging` on the copy roles are a precaution, because a copy can carry the tags of the source. Whether the copy needs them was not checked on AWS.
 

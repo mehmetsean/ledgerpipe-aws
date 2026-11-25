@@ -166,6 +166,50 @@ def test_wrong_lake_bucket_argument_fails(aws, files, monkeypatch, capsys):
     )
 
 
+def test_report_bucket_that_extends_the_lake_name_fails(aws, files, capsys):
+    put_bronze(aws, files)
+    other = f"{LAKE}-extra"
+    args = ["--batch_id", BATCH, "--landing_bucket", LANDING, "--report_bucket", other]
+    assert main(args) == 1
+    assert aws.keys(LAKE, "silver/") == []
+    assert capsys.readouterr().err == (
+        f"transform failed: report_bucket {other!r} is not the lake bucket\n"
+    )
+
+
+def test_report_bucket_that_is_a_prefix_of_the_lake_name_fails(aws, capsys):
+    other = LAKE[:-1]
+    args = ["--batch_id", BATCH, "--landing_bucket", LANDING, "--report_bucket", other]
+    assert main(args) == 1
+    assert capsys.readouterr().err == (
+        f"transform failed: report_bucket {other!r} is not the lake bucket\n"
+    )
+
+
+def test_lake_bucket_argument_with_equals_sign_is_read(aws, files, monkeypatch):
+    put_bronze(aws, files)
+    monkeypatch.delenv("LAKE_BUCKET")
+    assert main(argv(BATCH, f"--LAKE_BUCKET={LAKE}")) == 0
+    assert aws.keys(LAKE, "silver/") != []
+
+
+def test_abbreviated_lake_bucket_argument_is_not_read(aws, files, monkeypatch, capsys):
+    put_bronze(aws, files)
+    monkeypatch.delenv("LAKE_BUCKET")
+    assert main(argv(BATCH, "--LAKE", LAKE)) == 1
+    assert aws.keys(LAKE, "silver/") == []
+    assert capsys.readouterr().err == (
+        "transform failed: environment variable LAKE_BUCKET is not set\n"
+    )
+
+
+def test_abbreviated_required_argument_is_refused(aws, capsys):
+    args = argv()
+    args[0] = "--batch"
+    assert main(args) == 2
+    assert "--batch_id" in capsys.readouterr().err
+
+
 def test_variable_wins_over_the_job_argument(aws, files, capsys):
     put_bronze(aws, files)
     assert main(argv(BATCH, "--LAKE_BUCKET", "other-bucket")) == 0

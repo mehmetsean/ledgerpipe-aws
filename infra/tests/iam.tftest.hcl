@@ -514,3 +514,559 @@ run "function_names_need_the_five_keys" {
 
   expect_failures = [var.function_names]
 }
+
+run "every_statement_is_pinned_exactly" {
+  command = plan
+
+  module {
+    source = "./modules/iam"
+  }
+
+  override_data {
+    target          = data.aws_caller_identity.current
+    override_during = plan
+    values          = { account_id = "111122223333" }
+  }
+
+  override_data {
+    target          = data.aws_region.current
+    override_during = plan
+    values          = { region = "us-east-1" }
+  }
+
+  override_data {
+    target          = data.aws_partition.current
+    override_during = plan
+    values          = { partition = "aws" }
+  }
+
+  assert {
+    condition = jsonencode({
+      for s in data.aws_iam_policy_document.on_landing.statement : s.sid => {
+        effect    = s.effect
+        actions   = s.actions
+        resources = s.resources
+        condition = [for c in s.condition : { test = c.test, variable = c.variable, values = c.values }]
+      }
+      }) == jsonencode({
+      ReadManifestAndFiles = {
+        effect    = "Allow"
+        actions   = toset(["s3:GetObject"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-landing/batches/*"])
+        condition = []
+      }
+      ListBatches = {
+        effect    = "Allow"
+        actions   = toset(["s3:ListBucket"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-landing"])
+        condition = [{ test = "StringLike", variable = "s3:prefix", values = toset(["batches/*"]) }]
+      }
+      StartRuns = {
+        effect    = "Allow"
+        actions   = toset(["states:StartExecution"])
+        resources = toset(["arn:aws:states:us-east-1:111122223333:stateMachine:ledgerpipe-run"])
+        condition = []
+      }
+      DescribeRuns = {
+        effect    = "Allow"
+        actions   = toset(["states:DescribeExecution"])
+        resources = toset(["arn:aws:states:us-east-1:111122223333:execution:ledgerpipe-run:*"])
+        condition = []
+      }
+      ReadWithKey = {
+        effect    = "Allow"
+        actions   = toset(["kms:Decrypt"])
+        resources = toset(["arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"])
+        condition = []
+      }
+    })
+    error_message = "The on_landing policy must hold exactly these statements, actions, resources and conditions."
+  }
+
+  assert {
+    condition = jsonencode({
+      for s in data.aws_iam_policy_document.quality_gate.statement : s.sid => {
+        effect    = s.effect
+        actions   = s.actions
+        resources = s.resources
+        condition = [for c in s.condition : { test = c.test, variable = c.variable, values = c.values }]
+      }
+      }) == jsonencode({
+      ReadBatch = {
+        effect    = "Allow"
+        actions   = toset(["s3:GetObject", "s3:GetObjectTagging"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-landing/batches/*"])
+        condition = []
+      }
+      ListBatchAndRejected = {
+        effect    = "Allow"
+        actions   = toset(["s3:ListBucket"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-landing"])
+        condition = [{ test = "StringLike", variable = "s3:prefix", values = toset(["batches/*", "rejected/*"]) }]
+      }
+      WriteRejected = {
+        effect    = "Allow"
+        actions   = toset(["s3:PutObject", "s3:PutObjectTagging", "s3:DeleteObject"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-landing/rejected/*"])
+        condition = []
+      }
+      WriteCheckReport = {
+        effect    = "Allow"
+        actions   = toset(["s3:PutObject"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-lake/runs/*"])
+        condition = []
+      }
+      UseKey = {
+        effect    = "Allow"
+        actions   = toset(["kms:Decrypt", "kms:GenerateDataKey"])
+        resources = toset(["arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"])
+        condition = []
+      }
+    })
+    error_message = "The quality_gate policy must hold exactly these statements, actions, resources and conditions."
+  }
+
+  assert {
+    condition = jsonencode({
+      for s in data.aws_iam_policy_document.copy_to_bronze.statement : s.sid => {
+        effect    = s.effect
+        actions   = s.actions
+        resources = s.resources
+        condition = [for c in s.condition : { test = c.test, variable = c.variable, values = c.values }]
+      }
+      }) == jsonencode({
+      ReadBatch = {
+        effect    = "Allow"
+        actions   = toset(["s3:GetObject", "s3:GetObjectTagging"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-landing/batches/*"])
+        condition = []
+      }
+      ListBatches = {
+        effect    = "Allow"
+        actions   = toset(["s3:ListBucket"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-landing"])
+        condition = [{ test = "StringLike", variable = "s3:prefix", values = toset(["batches/*"]) }]
+      }
+      WriteBronze = {
+        effect    = "Allow"
+        actions   = toset(["s3:PutObject", "s3:PutObjectTagging"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-lake/bronze/*"])
+        condition = []
+      }
+      UseKey = {
+        effect    = "Allow"
+        actions   = toset(["kms:Decrypt", "kms:GenerateDataKey"])
+        resources = toset(["arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"])
+        condition = []
+      }
+    })
+    error_message = "The copy_to_bronze policy must hold exactly these statements, actions, resources and conditions."
+  }
+
+  assert {
+    condition = jsonencode({
+      for s in data.aws_iam_policy_document.swap_silver.statement : s.sid => {
+        effect    = s.effect
+        actions   = s.actions
+        resources = s.resources
+        condition = [for c in s.condition : { test = c.test, variable = c.variable, values = c.values }]
+      }
+      }) == jsonencode({
+      ListSilver = {
+        effect    = "Allow"
+        actions   = toset(["s3:ListBucket"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-lake"])
+        condition = [{ test = "StringLike", variable = "s3:prefix", values = toset(["silver/*"]) }]
+      }
+      TagOldSilver = {
+        effect    = "Allow"
+        actions   = toset(["s3:PutObjectTagging"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-lake/silver/*"])
+        condition = []
+      }
+      ReadSilverCatalog = {
+        effect    = "Allow"
+        actions   = toset(["glue:GetDatabase"])
+        resources = toset(["arn:aws:glue:us-east-1:111122223333:catalog", "arn:aws:glue:us-east-1:111122223333:database/ledger_silver"])
+        condition = []
+      }
+      ReadAndSwapTables = {
+        effect    = "Allow"
+        actions   = toset(["glue:GetTable", "glue:UpdateTable"])
+        resources = toset(["arn:aws:glue:us-east-1:111122223333:catalog", "arn:aws:glue:us-east-1:111122223333:database/ledger_silver", "arn:aws:glue:us-east-1:111122223333:table/ledger_silver/accounts", "arn:aws:glue:us-east-1:111122223333:table/ledger_silver/journal_lines", "arn:aws:glue:us-east-1:111122223333:table/ledger_silver/vendors"])
+        condition = []
+      }
+      SwapPartitions = {
+        effect    = "Allow"
+        actions   = toset(["glue:GetPartitions", "glue:BatchCreatePartition", "glue:BatchUpdatePartition"])
+        resources = toset(["arn:aws:glue:us-east-1:111122223333:catalog", "arn:aws:glue:us-east-1:111122223333:database/ledger_silver", "arn:aws:glue:us-east-1:111122223333:table/ledger_silver/journal_lines"])
+        condition = []
+      }
+    })
+    error_message = "The swap_silver policy must hold exactly these statements, actions, resources and conditions."
+  }
+
+  assert {
+    condition = jsonencode({
+      for s in data.aws_iam_policy_document.run_report.statement : s.sid => {
+        effect    = s.effect
+        actions   = s.actions
+        resources = s.resources
+        condition = [for c in s.condition : { test = c.test, variable = c.variable, values = c.values }]
+      }
+      }) == jsonencode({
+      WriteRunReport = {
+        effect    = "Allow"
+        actions   = toset(["s3:PutObject"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-lake/runs/*"])
+        condition = []
+      }
+      WriteWithKey = {
+        effect    = "Allow"
+        actions   = toset(["kms:GenerateDataKey"])
+        resources = toset(["arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"])
+        condition = []
+      }
+    })
+    error_message = "The run_report policy must hold exactly these statements, actions, resources and conditions."
+  }
+
+  assert {
+    condition = jsonencode({
+      for s in data.aws_iam_policy_document.glue.statement : s.sid => {
+        effect    = s.effect
+        actions   = s.actions
+        resources = s.resources
+        condition = [for c in s.condition : { test = c.test, variable = c.variable, values = c.values }]
+      }
+      }) == jsonencode({
+      ReadBronzeAndCode = {
+        effect    = "Allow"
+        actions   = toset(["s3:GetObject"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-lake/bronze/*", "arn:aws:s3:::example-ledgerpipe-lake/code/*"])
+        condition = []
+      }
+      ListBronze = {
+        effect    = "Allow"
+        actions   = toset(["s3:ListBucket"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-lake"])
+        condition = [{ test = "StringLike", variable = "s3:prefix", values = toset(["bronze/*", "code/*"]) }]
+      }
+      WriteSilver = {
+        effect    = "Allow"
+        actions   = toset(["s3:PutObject", "s3:AbortMultipartUpload"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-lake/silver/*"])
+        condition = []
+      }
+      UseKey = {
+        effect    = "Allow"
+        actions   = toset(["kms:Decrypt", "kms:GenerateDataKey"])
+        resources = toset(["arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"])
+        condition = []
+      }
+    })
+    error_message = "The glue policy must hold exactly these statements, actions, resources and conditions."
+  }
+
+  assert {
+    condition = jsonencode({
+      for s in data.aws_iam_policy_document.state_machine.statement : s.sid => {
+        effect    = s.effect
+        actions   = s.actions
+        resources = s.resources
+        condition = [for c in s.condition : { test = c.test, variable = c.variable, values = c.values }]
+      }
+      }) == jsonencode({
+      InvokeSteps = {
+        effect    = "Allow"
+        actions   = toset(["lambda:InvokeFunction"])
+        resources = toset(["arn:aws:lambda:us-east-1:111122223333:function:ledgerpipe-quality_gate", "arn:aws:lambda:us-east-1:111122223333:function:ledgerpipe-copy_to_bronze", "arn:aws:lambda:us-east-1:111122223333:function:ledgerpipe-swap_silver", "arn:aws:lambda:us-east-1:111122223333:function:ledgerpipe-run_report"])
+        condition = []
+      }
+      RunTransformJob = {
+        effect    = "Allow"
+        actions   = toset(["glue:StartJobRun", "glue:GetJobRun", "glue:GetJobRuns", "glue:BatchStopJobRun"])
+        resources = toset(["arn:aws:glue:us-east-1:111122223333:job/ledgerpipe-transform"])
+        condition = []
+      }
+      WaitForSyncTasks = {
+        effect    = "Allow"
+        actions   = toset(["events:PutTargets", "events:PutRule", "events:DescribeRule"])
+        resources = toset(["arn:aws:events:us-east-1:111122223333:rule/StepFunctionsGetEventsFor*"])
+        condition = []
+      }
+      RunViewQueries = {
+        effect    = "Allow"
+        actions   = toset(["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:StopQueryExecution"])
+        resources = toset(["arn:aws:athena:us-east-1:111122223333:workgroup/ledgerpipe"])
+        condition = []
+      }
+      ReadDataCatalog = {
+        effect    = "Allow"
+        actions   = toset(["athena:GetDataCatalog"])
+        resources = toset(["arn:aws:athena:us-east-1:111122223333:datacatalog/AwsDataCatalog"])
+        condition = []
+      }
+      ReadCatalogForViews = {
+        effect    = "Allow"
+        actions   = toset(["glue:GetDatabase"])
+        resources = toset(["arn:aws:glue:us-east-1:111122223333:catalog", "arn:aws:glue:us-east-1:111122223333:database/ledger_silver", "arn:aws:glue:us-east-1:111122223333:database/ledger_gold"])
+        condition = []
+      }
+      ReadSilverTables = {
+        effect    = "Allow"
+        actions   = toset(["glue:GetTable"])
+        resources = toset(["arn:aws:glue:us-east-1:111122223333:catalog", "arn:aws:glue:us-east-1:111122223333:database/ledger_silver", "arn:aws:glue:us-east-1:111122223333:table/ledger_silver/accounts", "arn:aws:glue:us-east-1:111122223333:table/ledger_silver/journal_lines", "arn:aws:glue:us-east-1:111122223333:table/ledger_silver/vendors"])
+        condition = []
+      }
+      ManageGoldViews = {
+        effect    = "Allow"
+        actions   = toset(["glue:GetTable", "glue:CreateTable", "glue:UpdateTable"])
+        resources = toset(["arn:aws:glue:us-east-1:111122223333:catalog", "arn:aws:glue:us-east-1:111122223333:database/ledger_gold", "arn:aws:glue:us-east-1:111122223333:table/ledger_gold/*"])
+        condition = []
+      }
+      LocateResultsBucket = {
+        effect    = "Allow"
+        actions   = toset(["s3:GetBucketLocation"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-athena-results"])
+        condition = []
+      }
+      ListResults = {
+        effect    = "Allow"
+        actions   = toset(["s3:ListBucket"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-athena-results"])
+        condition = [{ test = "StringLike", variable = "s3:prefix", values = toset(["results/*"]) }]
+      }
+      ReadWriteResults = {
+        effect    = "Allow"
+        actions   = toset(["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload"])
+        resources = toset(["arn:aws:s3:::example-ledgerpipe-athena-results/results/*"])
+        condition = []
+      }
+      UseKey = {
+        effect    = "Allow"
+        actions   = toset(["kms:Decrypt", "kms:GenerateDataKey"])
+        resources = toset(["arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"])
+        condition = []
+      }
+    })
+    error_message = "The state_machine policy must hold exactly these statements, actions, resources and conditions."
+  }
+
+  assert {
+    condition = jsonencode({
+      for s in data.aws_iam_policy_document.glue_logs.statement : s.sid => {
+        effect    = s.effect
+        actions   = s.actions
+        resources = s.resources
+        condition = [for c in s.condition : { test = c.test, variable = c.variable, values = c.values }]
+      }
+      }) == jsonencode({
+      CreateLogGroups = {
+        effect    = "Allow"
+        actions   = toset(["logs:CreateLogGroup"])
+        resources = toset(["arn:aws:logs:us-east-1:111122223333:log-group:/aws-glue/python-jobs/output", "arn:aws:logs:us-east-1:111122223333:log-group:/aws-glue/python-jobs/error"])
+        condition = []
+      }
+      WriteLogs = {
+        effect    = "Allow"
+        actions   = toset(["logs:CreateLogStream", "logs:PutLogEvents"])
+        resources = toset(["arn:aws:logs:us-east-1:111122223333:log-group:/aws-glue/python-jobs/output:*", "arn:aws:logs:us-east-1:111122223333:log-group:/aws-glue/python-jobs/error:*"])
+        condition = []
+      }
+    })
+    error_message = "The glue_logs policy must hold exactly these statements, actions, resources and conditions."
+  }
+
+  assert {
+    condition = alltrue([
+      for k, d in data.aws_iam_policy_document.logs :
+      jsonencode({
+        for s in d.statement : s.sid => {
+          effect    = s.effect
+          actions   = s.actions
+          resources = s.resources
+          condition = [for c in s.condition : { test = c.test, variable = c.variable, values = c.values }]
+        }
+        }) == jsonencode({
+        WriteLogs = {
+          effect    = "Allow"
+          actions   = toset(["logs:CreateLogStream", "logs:PutLogEvents"])
+          resources = toset(["arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/ledgerpipe-${k}:*"])
+          condition = []
+        }
+      })
+    ]) && length(data.aws_iam_policy_document.logs) == 5
+    error_message = "Each Lambda log policy writes streams and events to its own log group and never creates a group."
+  }
+}
+
+run "each_role_policy_is_its_own_document" {
+  command = plan
+
+  module {
+    source = "./modules/iam"
+  }
+
+  override_data {
+    target          = data.aws_caller_identity.current
+    override_during = plan
+    values          = { account_id = "111122223333" }
+  }
+
+  override_data {
+    target          = data.aws_region.current
+    override_during = plan
+    values          = { region = "us-east-1" }
+  }
+
+  override_data {
+    target          = data.aws_partition.current
+    override_during = plan
+    values          = { partition = "aws" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.on_landing
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-on_landing\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.quality_gate
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-quality_gate\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.copy_to_bronze
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-copy_to_bronze\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.swap_silver
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-swap_silver\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.run_report
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-run_report\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.glue
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-glue\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.state_machine
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-state_machine\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.glue_logs
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-glue_logs\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.logs["on_landing"]
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-logs-on_landing\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.logs["quality_gate"]
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-logs-quality_gate\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.logs["copy_to_bronze"]
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-logs-copy_to_bronze\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.logs["swap_silver"]
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-logs-swap_silver\"}" }
+  }
+
+  override_data {
+    target          = data.aws_iam_policy_document.logs["run_report"]
+    override_during = plan
+    values          = { json = "{\"Id\":\"doc-logs-run_report\"}" }
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.access["on_landing"].policy == "{\"Id\":\"doc-on_landing\"}" && aws_iam_role_policy.access["on_landing"].name == "access"
+    error_message = "The on_landing role must get the on_landing policy document."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.access["quality_gate"].policy == "{\"Id\":\"doc-quality_gate\"}" && aws_iam_role_policy.access["quality_gate"].name == "access"
+    error_message = "The quality_gate role must get the quality_gate policy document."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.access["copy_to_bronze"].policy == "{\"Id\":\"doc-copy_to_bronze\"}" && aws_iam_role_policy.access["copy_to_bronze"].name == "access"
+    error_message = "The copy_to_bronze role must get the copy_to_bronze policy document."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.access["swap_silver"].policy == "{\"Id\":\"doc-swap_silver\"}" && aws_iam_role_policy.access["swap_silver"].name == "access"
+    error_message = "The swap_silver role must get the swap_silver policy document."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.access["run_report"].policy == "{\"Id\":\"doc-run_report\"}" && aws_iam_role_policy.access["run_report"].name == "access"
+    error_message = "The run_report role must get the run_report policy document."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.access["glue"].policy == "{\"Id\":\"doc-glue\"}" && aws_iam_role_policy.access["glue"].name == "access"
+    error_message = "The glue role must get the glue policy document."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.access["state_machine"].policy == "{\"Id\":\"doc-state_machine\"}" && aws_iam_role_policy.access["state_machine"].name == "access"
+    error_message = "The state_machine role must get the state_machine policy document."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.logs["on_landing"].policy == "{\"Id\":\"doc-logs-on_landing\"}" && aws_iam_role_policy.logs["on_landing"].name == "logs"
+    error_message = "The on_landing role must get its own log policy."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.logs["quality_gate"].policy == "{\"Id\":\"doc-logs-quality_gate\"}" && aws_iam_role_policy.logs["quality_gate"].name == "logs"
+    error_message = "The quality_gate role must get its own log policy."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.logs["copy_to_bronze"].policy == "{\"Id\":\"doc-logs-copy_to_bronze\"}" && aws_iam_role_policy.logs["copy_to_bronze"].name == "logs"
+    error_message = "The copy_to_bronze role must get its own log policy."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.logs["swap_silver"].policy == "{\"Id\":\"doc-logs-swap_silver\"}" && aws_iam_role_policy.logs["swap_silver"].name == "logs"
+    error_message = "The swap_silver role must get its own log policy."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.logs["run_report"].policy == "{\"Id\":\"doc-logs-run_report\"}" && aws_iam_role_policy.logs["run_report"].name == "logs"
+    error_message = "The run_report role must get its own log policy."
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.logs["glue"].policy == "{\"Id\":\"doc-glue_logs\"}" && length(aws_iam_role_policy.logs) == 6 && length(aws_iam_role_policy.access) == 7
+    error_message = "Only the Glue role gets the Glue log policy and the machine role has no log policy."
+  }
+}
+
