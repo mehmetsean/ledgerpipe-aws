@@ -62,8 +62,14 @@ rejected. Details and limits are in the Demo section of [docs/spec.md](docs/spec
 1. Install: `make setup`
 2. Run everything: `make all`
 
-Checks run locally with `make all`. The workflow in `.github/workflows/ci.yml` runs the same
-checks on every push to main and every pull request, in a test job and a terraform job.
+Checks run locally with `make all`. The workflow in `.github/workflows/ci.yml` has a test job
+and a terraform job, on every push to main and every pull request. The test job runs ruff,
+mypy and pytest directly (the same commands as `make lint`, `make types` and `make test`, but
+without the banned words file), then `make glue39`, `make bench-quick`, `make reproduce`,
+`make demo` and `make demo-rejected`. The terraform job runs `make tf-fmt`, `make tf-validate`,
+`make tf-test`, `make tf-guard-check`, `make tf-catalog-check`, `make tflint`, `make checkov`
+and `make pins`. `make bench` and `make airflow-check` are not run in CI. The Python 3.9 check
+in `make glue39` needs uv, because uv downloads that Python version.
 `make all` runs, in order:
 
 - `make lint`: ruff and ruff format.
@@ -134,10 +140,10 @@ is not the AWS cost driver.
 ## Usage notes
 
 One test reads a list of banned words from the file named in the environment variable
-`LEDGERPIPE_BANNED_WORDS` and skips when it is not set. `make test` passes the path given as
-`DENYLIST=<path>` in `LEDGERPIPE_BANNED_WORDS` and skips the test when no path is given. The CI
-workflow does not have that file, so CI skips the test, and the test output names the skip
-reason.
+`LEDGERPIPE_BANNED_WORDS` and skips when it is not set. `make test` sets that variable only when
+`DENYLIST=<path>` points to an existing file. Without it, or with a path that does not exist, the
+test is skipped and the test output names the skip reason. The CI workflow has no such file, so
+it skips the test too.
 
 `make glue39` needs uv and a network download of Python 3.9 the first time.
 

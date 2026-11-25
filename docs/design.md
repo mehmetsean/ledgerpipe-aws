@@ -48,15 +48,19 @@ flowchart LR
   EB[EventBridge rule on the manifest object]
   OL[on_landing]
   subgraph sm[Step Functions ledgerpipe-run]
-    QG[QualityGate]
-    QC{QualityChoice}
-    RR[ReportRejected]
-    CB[CopyToBronze]
-    TR[Transform]
-    SS[SwapSilver]
-    CV[CreateViews]
-    RS[ReportSucceeded]
-    RF[ReportFailed]
+    QualityGate[QualityGate]
+    QualityChoice{QualityChoice}
+    ReportRejected[ReportRejected]
+    Rejected([Rejected])
+    CopyToBronze[CopyToBronze]
+    Transform[Transform]
+    SwapSilver[SwapSilver]
+    GoldQueries[GoldQueries]
+    CreateViews[CreateViews]
+    ReportSucceeded[ReportSucceeded]
+    Succeeded([Succeeded])
+    ReportFailed[ReportFailed]
+    RunFailed([RunFailed])
   end
   subgraph lake_zone[Lake bucket and Glue catalog]
     BR[bronze: CSV copy]
@@ -64,21 +68,35 @@ flowchart LR
     GO[gold views in Athena]
     RP[runs/batch_id: quality.json and report.json]
   end
-  L --> EB --> OL --> QG --> QC
-  QC -- error-level failure --> RR
-  QC -- clean --> CB --> TR --> SS --> CV --> RS
-  CB --> BR
-  TR -- Glue job glue_job.py --> SI
-  SS --> SI
-  CV --> GO
-  QG --> RP
-  RR --> RP
-  RS --> RP
-  RF --> RP
-  CB -. error .-> RF
-  TR -. error .-> RF
-  SS -. error .-> RF
-  CV -. error .-> RF
+  L --> EB --> OL
+  OL --> QualityGate
+  QualityGate --> QualityChoice
+  QualityChoice -- clean --> CopyToBronze
+  QualityChoice -- error-level failure, Default --> ReportRejected
+  ReportRejected --> Rejected
+  CopyToBronze --> Transform
+  Transform --> SwapSilver
+  SwapSilver --> GoldQueries
+  GoldQueries --> CreateViews
+  CreateViews --> ReportSucceeded
+  ReportSucceeded --> Succeeded
+  ReportFailed --> RunFailed
+  QualityGate -. Catch .-> ReportFailed
+  ReportRejected -. Catch .-> ReportFailed
+  CopyToBronze -. Catch .-> ReportFailed
+  Transform -. Catch .-> ReportFailed
+  SwapSilver -. Catch .-> ReportFailed
+  CreateViews -. Catch .-> ReportFailed
+  ReportSucceeded -. Catch .-> ReportFailed
+  ReportFailed -. Catch .-> RunFailed
+  CopyToBronze --> BR
+  Transform -- Glue job glue_job.py --> SI
+  SwapSilver --> SI
+  CreateViews --> GO
+  QualityGate --> RP
+  ReportRejected --> RP
+  ReportSucceeded --> RP
+  ReportFailed --> RP
 ```
 
 Layers: landing holds the CSV files as synthbiz wrote them, bronze is a copy of those files, silver is typed Parquet written by the Glue job, and gold is seven Athena views over silver. The handlers are `on_landing` (trigger), `quality_gate`, `copy_to_bronze`, `swap_silver` and `run_report`; `Transform` is the Glue job and `CreateViews` runs the files in `sql/gold` as Athena queries. A failure of a state ends in `ReportFailed` and then the `RunFailed` state, and a rejected batch ends in `ReportRejected` and then the `Rejected` state. The state names come from `infra/statemachine/ledgerpipe-run.asl.json.tftpl`; `tests/test_orchestration_doc.py` checks the state list in [orchestration.md](orchestration.md) against that file, and this diagram is not checked by a test.

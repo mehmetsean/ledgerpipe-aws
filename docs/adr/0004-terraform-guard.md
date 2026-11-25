@@ -2,7 +2,7 @@
 
 Status: accepted.
 
-Context: `terraform validate` and `terraform test` start provider processes. A run that is killed part way can leave those processes behind. This was seen once on a development machine and is not reproduced by a script.
+Context: `terraform validate` and `terraform test` start provider processes. A run that is killed part way can leave those processes behind. `make tf-guard-check` kills the guard during a real `terraform test` and checks that no process of the group is left.
 
 Options:
 
@@ -12,4 +12,4 @@ Options:
 
 Decision: `scripts/tf_guard.py` starts terraform in its own process group, passes SIGINT, SIGTERM and SIGHUP on and returns the exit code. A watcher process stops the group when the guard disappears: SIGTERM first, SIGKILL after 5 seconds. `make tf-init`, `make tf-validate` and `make tf-test` use the guard; `make tf-fmt` calls terraform directly.
 
-Consequence: POSIX only. The guard has no timeout of its own. A child that leaves the process group is not stopped. `tests/test_tf_guard.py` checks the cases with a stand-in script, including the child that leaves the group, and `make tf-guard-check` kills the guard during a real `terraform test` and checks that no process of the group is left.
+Consequence: POSIX only. The guard has no timeout of its own. A child that leaves the process group is not stopped; this is a known limit, and `test_child_that_left_the_group_is_not_stopped` shows it. `tests/test_tf_guard.py` also checks a killed stand-in (`test_killed_stand_in_leaves_no_child`) and a killed guard (`test_killed_guard_leaves_nothing`) with a stand-in script, and `make tf-guard-check` runs the same kill against a real `terraform test`.

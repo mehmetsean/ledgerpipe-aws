@@ -51,6 +51,8 @@ def start_watcher(tf_pid: int) -> None:
     if os.fork() != 0:
         return
     try:
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(signum, signal.SIG_DFL)
         os.setsid()
         null = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):

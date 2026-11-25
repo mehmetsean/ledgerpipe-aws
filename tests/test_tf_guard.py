@@ -16,6 +16,7 @@ from asl_helpers import ROOT
 
 GUARD = ROOT / "scripts" / "tf_guard.py"
 WAIT = 20.0
+WATCHED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 STAND_IN = """#!/bin/sh
 if [ "$1" = "exit" ]; then
@@ -369,3 +370,25 @@ def test_broken_pipe_to_the_gate_is_not_a_traceback(run: Run) -> None:
     assert done.returncode == 1
     assert done.stderr == ""
     assert not run.args_file.exists()
+
+
+def test_watcher_resets_signal_handlers(tmp_path: Path, monkeypatch) -> None:
+    module = load()
+    seen = tmp_path / "seen"
+
+    def fake_watch(guard_pid: int, pgid: int) -> None:
+        names = [signal.getsignal(s) == signal.SIG_DFL for s in WATCHED]
+        seen.write_text(repr(names), encoding="utf-8")
+
+    monkeypatch.setattr(module, "watch", fake_watch)
+    old = [signal.signal(s, lambda *a: None) for s in WATCHED]
+    try:
+        module.start_watcher(os.getpid())
+        deadline = time.monotonic() + WAIT
+        while not seen.exists():
+            assert time.monotonic() < deadline, "watcher did not run"
+            time.sleep(0.05)
+    finally:
+        for s, handler in zip(WATCHED, old):
+            signal.signal(s, handler)
+    assert seen.read_text(encoding="utf-8") == "[True, True, True]"
