@@ -8,7 +8,6 @@ from airflow.providers.standard.operators.python import (
 from airflow.sdk import DAG
 
 from ledgerpipe import steps
-from ledgerpipe.handlers import quality_gate, run_report
 
 GOLD = Path(__file__).resolve().parent.parent / "sql" / "gold"
 CONF = "{{ dag_run.conf['%s'] }}"
@@ -17,6 +16,7 @@ IDS = {
     "landing_bucket": CONF % "landing_bucket",
     "report_bucket": CONF % "report_bucket",
 }
+LOCATIONS = "Computes a location only. Calls no AWS API."
 QUALITY_COUNTS = "{{ ti.xcom_pull(task_ids='quality_gate')['counts'] }}"
 
 
@@ -33,9 +33,9 @@ def report(
     }
     return PythonOperator(
         task_id=task_id,
-        python_callable=run_report.handler,
+        python_callable=steps.run_report_handler,
         trigger_rule=rule,
-        op_kwargs={"event": event, "context": None},
+        op_kwargs={"event": event},
     )
 
 
@@ -48,8 +48,8 @@ with DAG(
 ) as dag:
     gate = PythonOperator(
         task_id="quality_gate",
-        python_callable=quality_gate.handler,
-        op_kwargs={"event": IDS, "context": None},
+        python_callable=steps.run_quality_gate,
+        op_kwargs={"event": IDS},
     )
     choice = BranchPythonOperator(
         task_id="quality_choice",
@@ -58,21 +58,25 @@ with DAG(
     )
     copy = PythonOperator(
         task_id="copy_to_bronze",
+        doc_md=LOCATIONS,
         python_callable=steps.bronze_key,
         op_kwargs={"table": "journal_lines", "batch_id": IDS["batch_id"]},
     )
     transform = PythonOperator(
         task_id="transform",
+        doc_md=LOCATIONS,
         python_callable=steps.silver_prefix,
         op_kwargs={"table": "journal_lines", "batch_id": IDS["batch_id"]},
     )
     swap = PythonOperator(
         task_id="swap_silver",
+        doc_md=LOCATIONS,
         python_callable=steps.silver_prefix,
         op_kwargs={"table": "journal_lines", "batch_id": IDS["batch_id"]},
     )
     views = PythonOperator(
         task_id="create_views",
+        doc_md=LOCATIONS,
         python_callable=steps.gold_files,
         op_kwargs={"sql_dir": GOLD},
     )
@@ -86,6 +90,7 @@ with DAG(
     failed = report("report_failed", "failed", None, "one_failed")
     stop_failed = PythonOperator(
         task_id="run_failed",
+        trigger_rule="none_skipped",
         python_callable=steps.fail,
         op_kwargs={"reason": "a task failed"},
     )

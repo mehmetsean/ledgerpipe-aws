@@ -29,7 +29,7 @@ The `glue39` dependency group (Python 3.9 check only) pins every package it inst
 - tomli 2.5.0: MIT
 - typing-extensions 4.16.0: PSF-2.0
 
-The `airflow` dependency group (only the offline DAG check, `make airflow-check`, not part of `dev`) pins one package. Airflow installs many more packages with their own licenses, and they are not listed here, because they are pinned by the Airflow constraints file and not by this repo. Check: run `make airflow-check`, then run `scripts/list_licenses.py airflow` with the Python of the environment it made. It prints the license expression of the pinned package.
+The `airflow` dependency group (only the offline DAG check, `make airflow-check`, not part of `dev`) pins three packages: apache-airflow 3.4.0, pytest 9.2.0 (MIT) and boto3 1.43.117 (Apache-2.0). The boto3 pin is the version in the Airflow constraints file, so that the install resolves. The Makefile passes that constraints file to the installer. The file is fetched by tag (`constraints-3.4.0/constraints-3.12.txt`) from the Apache Airflow project on GitHub, and is not copied into this repo. The URL answered HTTP 200 on 2026-11-25. Airflow installs many more packages with their own licenses. They are installed only into the virtual environment of the check, they are pinned by the constraints file and not by this repo, they are not listed here, and this repo does not redistribute them. Check: run `make airflow-check`, then run `scripts/list_licenses.py airflow` with the Python of the environment it made. It prints the license expression of each pinned package.
 
 - apache-airflow 3.4.0: Apache-2.0 (also read from installed metadata: apache-airflow-providers-standard 1.21.0 and apache-airflow-task-sdk 1.4.0, both Apache-2.0, installed with it)
 

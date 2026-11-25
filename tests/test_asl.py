@@ -1,17 +1,20 @@
 import copy
 import json
+import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args, get_type_hints
 
 import pytest
-from hypothesis import given
+from hypothesis import event, given
 from hypothesis import strategies as st
 
-from asl_helpers import TEMPLATE, good, subs
+from asl_helpers import TEMPLATE, good, raw, real_definition, subs
 from ledgerpipe import asl
 from ledgerpipe.asl import AslError, load_definition, validate, walk
+from ledgerpipe.handlers.quality_gate import QualityEvent, QualityResult
+from ledgerpipe.handlers.run_report import ReportEvent, ReportResult
 
 
 def cut(path: Path) -> str:
@@ -19,7 +22,7 @@ def cut(path: Path) -> str:
 
 
 def real() -> dict[str, Any]:
-    return load_definition(TEMPLATE, subs())
+    return real_definition()
 
 
 def put(tmp_path: Path, text: str) -> Path:
@@ -40,10 +43,11 @@ PASS = [
     "SwapSilver",
     "GoldQueries",
     "CreateViews",
+    "CreateViews/CreateView",
+    "CreateViews/ViewCreated",
     "ReportSucceeded",
     "Succeeded",
 ]
-TO_TRANSFORM = PASS[:4]
 
 
 def test_real_definition_is_valid():
@@ -78,22 +82,155 @@ def test_walk_glue_fail():
 
 
 def test_walk_athena_fail():
+    outcomes = {"QualityChoice": "CopyToBronze", "CreateViews/CreateView": "fail"}
+    assert walk(real(), outcomes) == [
+        "QualityGate",
+        "QualityChoice",
+        "CopyToBronze",
+        "Transform",
+        "SwapSilver",
+        "GoldQueries",
+        "CreateViews",
+        "CreateViews/CreateView",
+        "CreateViews/ViewFailed",
+        "ReportFailed",
+        "RunFailed",
+    ]
+
+
+def test_walk_map_level_failure_skips_the_inner_states():
     outcomes = {"QualityChoice": "CopyToBronze", "CreateViews": "fail"}
-    assert walk(real(), outcomes) == PASS[:7] + ["ReportFailed", "RunFailed"]
+    assert walk(real(), outcomes)[-3:] == ["CreateViews", "ReportFailed", "RunFailed"]
 
 
 def test_walk_report_fails_after_reject():
     outcomes = {"ReportRejected": "fail"}
-    assert walk(real(), outcomes)[-3:] == [
+    assert walk(real(), outcomes) == [
+        "QualityGate",
+        "QualityChoice",
         "ReportRejected",
         "ReportFailed",
         "RunFailed",
     ]
 
 
-def test_walk_failed_report_ends_in_fail():
-    got = walk(real(), {"QualityGate": "fail", "ReportFailed": "fail"})
+def test_walk_report_fails_after_success():
+    outcomes = {"QualityChoice": "CopyToBronze", "ReportSucceeded": "fail"}
+    assert walk(real(), outcomes)[-4:] == [
+        "CreateViews/ViewCreated",
+        "ReportSucceeded",
+        "ReportFailed",
+        "RunFailed",
+    ]
+
+
+def test_walk_failed_report_takes_its_catch():
+    defn = real()
+    defn["States"]["ReportFailed"]["Next"] = "Succeeded"
+    assert walk(defn, {"QualityGate": "fail"})[-2:] == ["ReportFailed", "Succeeded"]
+    got = walk(defn, {"QualityGate": "fail", "ReportFailed": "fail"})
     assert got == ["QualityGate", "ReportFailed", "RunFailed"]
+    catch = real()["States"]["ReportFailed"]["Catch"]
+    assert [rule["Next"] for rule in catch] == ["RunFailed"]
+    assert catch[0]["ResultPath"] == "$.report_error"
+
+
+def two_catches() -> dict[str, Any]:
+    defn = good()
+    defn["States"]["F2"] = {"Type": "Fail"}
+    defn["States"]["A"]["Catch"] = [
+        {"ErrorEquals": ["Custom.One", "Custom.Two"], "Next": "F2"},
+        {"ErrorEquals": ["States.ALL"], "Next": "F"},
+    ]
+    return defn
+
+
+def test_walk_first_matching_catch_wins():
+    defn = two_catches()
+    assert walk(defn, {"A": "fail:Custom.One"}) == ["A", "F2"]
+    assert walk(defn, {"A": "fail:Custom.Two"}) == ["A", "F2"]
+    assert walk(defn, {"A": "fail:Other"}) == ["A", "F"]
+    assert walk(defn, {"A": "fail"}) == ["A", "F"]
+
+
+def test_walk_wildcards_and_uncaught_errors():
+    defn = two_catches()
+    defn["States"]["A"]["Catch"] = [
+        {"ErrorEquals": ["States.TaskFailed"], "Next": "F2"},
+        {"ErrorEquals": ["States.ALL"], "Next": "F"},
+    ]
+    assert walk(defn, {"A": "fail"}) == ["A", "F2"]
+    assert walk(defn, {"A": "fail:Any.Name"}) == ["A", "F2"]
+    assert walk(defn, {"A": "fail:States.Timeout"}) == ["A", "F"]
+    with pytest.raises(
+        AslError,
+        match=re.escape("error 'States.Runtime' in state 'A' matches no Catch rule"),
+    ):
+        walk(good(), {"A": "fail:States.Runtime"})
+    with pytest.raises(
+        AslError,
+        match=re.escape("error 'Other' in state 'A' matches no Catch rule"),
+    ):
+        one = good()
+        one["States"]["A"]["Catch"][0]["ErrorEquals"] = ["Custom"]
+        walk(one, {"A": "fail:Other"})
+
+
+def test_walk_inner_fail_error_is_matched_by_the_map_catch():
+    defn = real()
+    catch = defn["States"]["CreateViews"]["Catch"]
+    catch.insert(0, {"ErrorEquals": ["ViewFailed"], "Next": "Succeeded"})
+    outcomes = {"QualityChoice": "CopyToBronze", "CreateViews/CreateView": "fail"}
+    assert walk(defn, outcomes)[-3:] == [
+        "CreateViews/CreateView",
+        "CreateViews/ViewFailed",
+        "Succeeded",
+    ]
+
+
+def test_choice_and_pass_states_have_no_catch_or_retry():
+    states = real()["States"]
+    for name in ("QualityChoice", "GoldQueries"):
+        assert "Catch" not in states[name]
+        assert "Retry" not in states[name]
+    assert states["QualityChoice"]["Default"] == "ReportRejected"
+
+
+def test_create_views_map_has_no_retry():
+    assert "Retry" not in real()["States"]["CreateViews"]
+
+
+def payload_keys(state: dict[str, Any]) -> set[str]:
+    return {key.removesuffix(".$") for key in state["Parameters"]["Payload"]}
+
+
+def selected(state: dict[str, Any]) -> set[str]:
+    paths = state.get("ResultSelector", {}).values()
+    return {path.removeprefix("$.Payload.") for path in paths}
+
+
+def test_quality_gate_payload_matches_the_handler_event():
+    state = real()["States"]["QualityGate"]
+    assert payload_keys(state) == set(QualityEvent.__required_keys__)
+    assert selected(state) == {"passed", "counts"}
+    assert selected(state) <= set(QualityResult.__annotations__)
+
+
+@pytest.mark.parametrize(
+    ("name", "status"),
+    [
+        ("ReportRejected", "rejected"),
+        ("ReportSucceeded", "succeeded"),
+        ("ReportFailed", "failed"),
+    ],
+)
+def test_report_payload_matches_the_handler_event(name: str, status: str):
+    state = real()["States"][name]
+    assert payload_keys(state) == set(ReportEvent.__required_keys__)
+    assert state["Parameters"]["Payload"]["status"] == status
+    assert status in get_args(get_type_hints(ReportEvent)["status"])
+    assert selected(state) == {"report_key"}
+    assert selected(state) <= set(ReportResult.__annotations__)
 
 
 def test_every_task_has_retry_and_catch_in_real_file():
@@ -154,7 +291,7 @@ def test_gold_queries_are_in_name_order_and_not_empty():
 
 def test_template_placeholders_equal_the_substitutions():
     text = TEMPLATE.read_text(encoding="utf-8")
-    assert set(asl.PLACEHOLDER.findall(text)) == set(subs())
+    assert set(asl.PLACEHOLDER.findall(text)) == set(subs()) | set(raw())
 
 
 def test_unsubstituted_placeholder_in_load():
@@ -168,7 +305,7 @@ def test_unsubstituted_placeholder_in_load():
             "${athena_workgroup}, ${glue_job_name}"
         ),
     ):
-        load_definition(TEMPLATE, some)
+        load_definition(TEMPLATE, some, raw())
 
 
 def test_unsubstituted_placeholder_in_validate():
@@ -225,6 +362,53 @@ def test_load_at_size_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(asl, "MAX_BYTES", 5)
     with pytest.raises(AslError, match=re.escape("definition has no 'StartAt' key")):
         load_definition(path, {})
+
+
+def test_load_size_limit_is_one_mebibyte(tmp_path: Path):
+    assert asl.MAX_BYTES == 1_048_576
+    path = tmp_path / "m.json"
+    path.write_bytes(b" " * (asl.MAX_BYTES + 1))
+    with pytest.raises(
+        AslError,
+        match=re.escape(
+            f"definition file {cut(path)} is larger than {asl.MAX_BYTES} bytes"
+        ),
+    ):
+        load_definition(path, {})
+    path.write_bytes(b"{}" + b" " * (asl.MAX_BYTES - 2))
+    with pytest.raises(AslError, match=re.escape("definition has no 'StartAt' key")):
+        load_definition(path, {})
+
+
+def test_load_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    path = put(tmp_path, "{}")
+
+    def boom(fd: int, mode: str, closefd: bool) -> None:
+        raise OSError("boom")
+
+    monkeypatch.setattr(asl.os, "fdopen", boom)
+    with pytest.raises(
+        AslError, match=re.escape(f"cannot read definition file {cut(path)}")
+    ):
+        load_definition(path, {})
+
+
+def test_load_fifo(tmp_path: Path):
+    path = tmp_path / "pipe"
+    os.mkfifo(path)
+    with pytest.raises(
+        AslError, match=re.escape(f"definition file {cut(path)} is not a regular file")
+    ):
+        load_definition(path, {})
+
+
+def test_load_filled_text_too_big(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    path = put(tmp_path, wrap('"${x}"'))
+    monkeypatch.setattr(asl, "MAX_BYTES", 60)
+    with pytest.raises(
+        AslError, match=re.escape("definition is larger than 60 bytes after filling")
+    ):
+        load_definition(path, {"x": "y" * 30})
 
 
 def test_load_not_utf8(tmp_path: Path):
@@ -289,21 +473,149 @@ def test_load_substitutes_text(tmp_path: Path):
     assert load_definition(path, {"a": "X"})["StartAt"] == "X"
 
 
+def wrap(body: str) -> str:
+    return '{"StartAt": "S", "States": {}, "a": ' + body + "}"
+
+
+def test_load_value_with_a_placeholder_is_not_filled_again(tmp_path: Path):
+    path = put(tmp_path, wrap('["${x}", "${y}"]'))
+    for subs_in_order in ({"x": "${y}", "y": "Z"}, {"y": "Z", "x": "${y}"}):
+        got = load_definition(path, subs_in_order)
+        assert got["a"] == ["${y}", "Z"]
+
+
+def test_load_text_values_stay_inside_their_string(tmp_path: Path):
+    path = put(tmp_path, wrap('"${x}"'))
+    tricky = 'say "hi" \\ back\nnew \u00e9'
+    assert load_definition(path, {"x": tricky})["a"] == tricky
+    inject = '", "evil": "1'
+    got = load_definition(path, {"x": inject})
+    assert got["a"] == inject
+    assert list(got) == ["StartAt", "States", "a"]
+    inject = '"}, "States": {"x": {"Type": "Pass'
+    got = load_definition(path, {"x": inject})
+    assert got["a"] == inject
+    assert got["States"] == {}
+
+
+def test_load_raw_values_are_json(tmp_path: Path):
+    path = put(tmp_path, wrap("${r}"))
+    got = load_definition(path, {}, {"r": '[1, {"k": "v"}]'})
+    assert got["a"] == [1, {"k": "v"}]
+
+
+@pytest.mark.parametrize("bad", ["x", '1, "b": 2', "[1", ""])
+def test_load_raw_value_must_be_one_json_value(tmp_path: Path, bad: str):
+    path = put(tmp_path, wrap("${r}"))
+    with pytest.raises(
+        AslError, match=re.escape("raw substitution 'r' is not valid JSON")
+    ):
+        load_definition(path, {}, {"r": bad})
+
+
+def test_load_raw_value_deeply_nested(tmp_path: Path):
+    path = put(tmp_path, wrap("${r}"))
+    with pytest.raises(AslError, match=re.escape("raw substitution 'r' is not valid")):
+        load_definition(path, {}, {"r": "[" * 100000 + "]" * 100000})
+
+
+def test_load_raw_value_must_be_text(tmp_path: Path):
+    bad: Any = {"r": 5}
+    with pytest.raises(AslError, match=re.escape("substitution 'r' must be text")):
+        load_definition(put(tmp_path, "{}"), {}, bad)
+
+
+def test_load_same_name_in_both_groups(tmp_path: Path):
+    path = put(tmp_path, wrap("${r}"))
+    with pytest.raises(AslError, match=re.escape("substitution 'r' is given twice")):
+        load_definition(path, {"r": "1"}, {"r": "1"})
+
+
+def test_load_terraform_escape_is_refused(tmp_path: Path):
+    path = put(tmp_path, '{"a": "$${x}"}')
+    with pytest.raises(
+        AslError, match=re.escape("the escape '$${' is not supported in the definition")
+    ):
+        load_definition(path, {"x": "1"})
+
+
+def test_load_unused_substitutions(tmp_path: Path):
+    path = put(tmp_path, wrap('"${x}"'))
+    with pytest.raises(
+        AslError, match=re.escape("substitutions not used in the definition: y, z")
+    ):
+        load_definition(path, {"x": "1", "z": "2"}, {"y": "3"})
+
+
 def test_load_long_value_is_cut(tmp_path: Path):
     with pytest.raises(AslError) as info:
-        load_definition(put(tmp_path, "{}"), {"x" * 200: "v"})
+        load_definition(put(tmp_path, "{}"), {"x " * 100: "v"})
     assert len(str(info.value)) < 130
 
 
-@given(st.text(max_size=200))
-def test_load_never_raises_other_errors(text: str):
+PIECES = [
+    "{",
+    "}",
+    '"',
+    ":",
+    ",",
+    " ",
+    "[",
+    "]",
+    "\\",
+    "${a}",
+    "${b}",
+    "${c d}",
+    "${e}",
+    "${f}",
+    "$${a}",
+    "${",
+    "$",
+    '"StartAt"',
+    '"States"',
+    '"S"',
+    "{}",
+]
+
+
+@given(
+    st.lists(st.sampled_from(PIECES), max_size=14).map("".join),
+    st.dictionaries(st.sampled_from(["a", "b"]), st.text(max_size=4)),
+    st.dictionaries(
+        st.sampled_from(["e", "f"]),
+        st.sampled_from(["1", "[1", "x", '{"k": 1}', '"s"', ""]),
+    ),
+)
+def test_load_only_raises_asl_errors(
+    text: str, subs_in: dict[str, str], raw_in: dict[str, str]
+):
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "m.json"
-        path.write_text(text, encoding="utf-8", errors="replace")
+        path.write_text(text, encoding="utf-8")
         try:
-            load_definition(path, {})
-        except AslError:
-            pass
+            got = load_definition(path, subs_in, raw_in)
+        except AslError as error:
+            event(str(error)[:24])
+        else:
+            event("loaded")
+            assert "StartAt" in got
+            assert "States" in got
+
+
+def test_load_errors_by_stage(tmp_path: Path):
+    path = put(tmp_path, wrap('"${a}"'))
+    assert load_definition(path, {"a": "1"})["a"] == "1"
+    cases = [
+        (lambda: load_definition(path, {"c d": "1", "a": "1"}), "substitution name"),
+        (lambda: load_definition(path, {"a": "1", "b": "2"}), "not used"),
+        (lambda: load_definition(path, {}), "unsubstituted placeholders"),
+        (lambda: load_definition(path, {"a": "1"}, {"e": "x"}), "raw substitution"),
+        (lambda: load_definition(put(tmp_path, "$${a}"), {"a": "1"}), "the escape"),
+        (lambda: load_definition(put(tmp_path, "{,"), {}), "not valid JSON"),
+    ]
+    for call, part in cases:
+        with pytest.raises(AslError, match=re.escape(part)):
+            call()
 
 
 def test_validate_not_object():
@@ -407,6 +719,136 @@ def test_validate_no_retry():
     defn = good()
     del defn["States"]["A"]["Retry"]
     assert problems(defn) == ["state 'A' has no Retry"]
+
+
+ERRORS_TEXT = "ErrorEquals must be a non-empty list of text"
+RETRY_CASES = [
+    ({}, f"state 'A' Retry[0] {ERRORS_TEXT}"),
+    ({"ErrorEquals": []}, f"state 'A' Retry[0] {ERRORS_TEXT}"),
+    ({"ErrorEquals": "States.ALL"}, f"state 'A' Retry[0] {ERRORS_TEXT}"),
+    ({"ErrorEquals": [1]}, f"state 'A' Retry[0] {ERRORS_TEXT}"),
+    ({"ErrorEquals": [""]}, f"state 'A' Retry[0] {ERRORS_TEXT}"),
+    (
+        {"ErrorEquals": ["X"], "IntervalSeconds": 0},
+        "state 'A' Retry[0] IntervalSeconds must be a whole number, 1 or more",
+    ),
+    (
+        {"ErrorEquals": ["X"], "IntervalSeconds": 1.5},
+        "state 'A' Retry[0] IntervalSeconds must be a whole number, 1 or more",
+    ),
+    (
+        {"ErrorEquals": ["X"], "IntervalSeconds": True},
+        "state 'A' Retry[0] IntervalSeconds must be a whole number, 1 or more",
+    ),
+    (
+        {"ErrorEquals": ["X"], "MaxAttempts": -1},
+        "state 'A' Retry[0] MaxAttempts must be a whole number, 0 or more",
+    ),
+    (
+        {"ErrorEquals": ["X"], "MaxAttempts": "3"},
+        "state 'A' Retry[0] MaxAttempts must be a whole number, 0 or more",
+    ),
+    (
+        {"ErrorEquals": ["X"], "BackoffRate": 0.5},
+        "state 'A' Retry[0] BackoffRate must be a number, 1.0 or more",
+    ),
+    (
+        {"ErrorEquals": ["X"], "BackoffRate": "2"},
+        "state 'A' Retry[0] BackoffRate must be a number, 1.0 or more",
+    ),
+    (
+        {"ErrorEquals": ["X"], "BackoffRate": True},
+        "state 'A' Retry[0] BackoffRate must be a number, 1.0 or more",
+    ),
+]
+
+
+@pytest.mark.parametrize(("rule", "message"), RETRY_CASES)
+def test_validate_retry_rule_fields(rule: dict[str, Any], message: str):
+    defn = good()
+    defn["States"]["A"]["Retry"] = [rule]
+    assert problems(defn) == [message]
+
+
+def test_validate_retry_rule_edge_values_are_fine():
+    defn = good()
+    defn["States"]["A"]["Retry"] = [
+        {
+            "ErrorEquals": ["X"],
+            "IntervalSeconds": 1,
+            "MaxAttempts": 0,
+            "BackoffRate": 1,
+        },
+        {"ErrorEquals": ["States.ALL"], "BackoffRate": 1.5},
+    ]
+    assert problems(defn) == []
+
+
+def test_validate_retry_rule_not_object():
+    defn = good()
+    defn["States"]["A"]["Retry"] = [5]
+    assert problems(defn) == ["state 'A' Retry[0] must be an object"]
+
+
+def test_validate_catch_rule_error_equals():
+    defn = good()
+    defn["States"]["A"]["Catch"][0]["ErrorEquals"] = []
+    assert problems(defn) == [f"state 'A' Catch[0] {ERRORS_TEXT}"]
+
+
+@pytest.mark.parametrize("key", ["Retry", "Catch"])
+def test_validate_states_all_must_be_in_the_last_rule(key: str):
+    defn = good()
+    rule = {"ErrorEquals": ["States.ALL"], "Next": "F"}
+    other = {"ErrorEquals": ["X"], "Next": "S"}
+    defn["States"]["A"][key] = [rule, other]
+    assert problems(defn) == [
+        f"state 'A' {key}[0] has States.ALL, which must be in the last rule"
+    ]
+    defn["States"]["A"][key] = [other, rule]
+    assert problems(defn) == []
+
+
+@pytest.mark.parametrize("key", ["Retry", "Catch"])
+def test_validate_states_all_must_be_alone(key: str):
+    defn = good()
+    rule = {"ErrorEquals": ["X", "States.ALL"], "Next": "F"}
+    defn["States"]["A"][key] = [rule]
+    assert problems(defn) == [f"state 'A' {key}[0] has States.ALL, which must be alone"]
+
+
+@pytest.mark.parametrize("resource", [None, "", 5])
+def test_validate_task_needs_a_resource(resource: Any):
+    defn = good()
+    if resource is None:
+        del defn["States"]["A"]["Resource"]
+    else:
+        defn["States"]["A"]["Resource"] = resource
+    assert problems(defn) == ["state 'A' has no Resource"]
+
+
+def test_validate_fail_error_and_cause_are_text():
+    defn = good()
+    defn["States"]["F"] = {"Type": "Fail", "Error": 5, "Cause": ["x"]}
+    assert problems(defn) == [
+        "state 'F' Error must be text",
+        "state 'F' Cause must be text",
+    ]
+    defn["States"]["F"] = {"Type": "Fail", "Error": "E", "Cause": "C"}
+    assert problems(defn) == []
+
+
+def test_validate_state_name_length():
+    defn = good()
+    defn["States"]["A"]["Next"] = "n" * 81
+    defn["States"]["n" * 81] = {"Type": "Pass", "Next": "S"}
+    assert problems(defn) == [
+        f"state name {('n' * 81)!r:.80} is longer than 80 characters"
+    ]
+    del defn["States"]["n" * 81]
+    defn["States"]["n" * 80] = {"Type": "Pass", "Next": "S"}
+    defn["States"]["A"]["Next"] = "n" * 80
+    assert problems(defn) == []
 
 
 def test_validate_unreachable():
@@ -550,10 +992,12 @@ def test_walk_outcome_not_text():
 
 
 def test_walk_bad_task_outcome():
-    with pytest.raises(
-        AslError, match=re.escape("outcome 'no' for state 'A' must be 'ok' or 'fail'")
-    ):
-        walk(good(), {"A": "no"})
+    expected = "must be 'ok', 'fail' or 'fail:<error name>'"
+    for bad in ("no", "fail:", "failed"):
+        with pytest.raises(
+            AslError, match=re.escape(f"outcome {bad!r} for state 'A' {expected}")
+        ):
+            walk(good(), {"A": bad})
 
 
 def test_walk_choice_outcome_not_a_target():
@@ -599,6 +1043,8 @@ def outcome_sets(draw: st.DrawFn) -> dict[str, str]:
         if state["Type"] in ("Task", "Map") and draw(st.booleans()):
             out[name] = draw(st.sampled_from(["ok", "fail"]))
     if draw(st.booleans()):
+        out["CreateViews/CreateView"] = draw(st.sampled_from(["ok", "fail"]))
+    if draw(st.booleans()):
         out["QualityChoice"] = draw(st.sampled_from(["CopyToBronze", "ReportRejected"]))
     return out
 
@@ -613,19 +1059,36 @@ def test_every_walk_ends_in_succeed_or_fail(outcomes: dict[str, str]):
     assert got[-1] in ("Succeeded", "Rejected", "RunFailed")
 
 
+def state_at(defn: dict[str, Any], key: str) -> dict[str, Any]:
+    scope = defn
+    *parents, last = key.split("/")
+    for part in parents:
+        scope = scope["States"][part]["ItemProcessor"]
+    found: dict[str, Any] = scope["States"][last]
+    return found
+
+
+def edges_from(defn: dict[str, Any], key: str) -> set[str]:
+    state = state_at(defn, key)
+    prefix = key.rpartition("/")[0] + "/" if "/" in key else ""
+    found = {prefix + state["Next"]} if "Next" in state else set()
+    found |= {prefix + rule["Next"] for rule in state.get("Catch", [])}
+    found |= {prefix + rule["Next"] for rule in state.get("Choices", [])}
+    if "Default" in state:
+        found.add(prefix + state["Default"])
+    if state["Type"] == "Map":
+        found.add(f"{key}/{state['ItemProcessor']['StartAt']}")
+    if state["Type"] in ("Succeed", "Fail") and prefix:
+        found |= edges_from(defn, prefix[:-1])
+    return found
+
+
 @given(outcome_sets())
 def test_walk_follows_each_edge(outcomes: dict[str, str]):
     defn = real()
     got = walk(defn, outcomes)
     for here, there in zip(got, got[1:], strict=False):
-        state = defn["States"][here]
-        if state["Type"] == "Choice":
-            allowed = {"CopyToBronze", "ReportRejected"}
-        else:
-            allowed = {state["Next"]}
-            if "Catch" in state:
-                allowed.add(state["Catch"][0]["Next"])
-        assert there in allowed
+        assert there in edges_from(defn, here)
 
 
 def json_values() -> st.SearchStrategy[Any]:
@@ -672,6 +1135,7 @@ def test_validate_never_raises(value: Any):
                 "Next": st.sampled_from(["A", "B", "C", "S", "F", "Z"]),
                 "Default": st.sampled_from(["A", "S"]),
                 "Choices": st.just([{"Next": "S"}]),
+                "Resource": st.just("r"),
                 "Retry": st.just([{"ErrorEquals": ["States.ALL"]}]),
                 "Catch": st.just([{"ErrorEquals": ["States.ALL"], "Next": "F"}]),
                 "ItemProcessor": st.just(good()),

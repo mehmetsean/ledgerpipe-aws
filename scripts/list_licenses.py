@@ -40,9 +40,8 @@ def classifiers(info: PackageMetadata) -> list[str]:
     return [c.split(" :: ")[-1] for c in classes if "License ::" in c]
 
 
-GROUPS = [g for g in ("glue39", "airflow") if g in sys.argv[1:]]
-if GROUPS:
-    for name in group_names(GROUPS[0]):
+def show_group(group: str) -> None:
+    for name in group_names(group):
         info = metadata(name)
         print(
             name,
@@ -53,9 +52,24 @@ if GROUPS:
             "| classifiers:",
             classifiers(info),
         )
-else:
+
+
+def show_dev() -> None:
     for name in NAMES:
         info = metadata(name)
         found = info.get("License-Expression") or info.get("License")
         found = found or "; ".join(classifiers(info))
         print(name, found or "unknown")
+
+
+def main(args: list[str]) -> None:
+    groups = [group for group in ("glue39", "airflow") if group in args]
+    for group in groups:
+        print("group:", group)
+        show_group(group)
+    if not groups:
+        show_dev()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

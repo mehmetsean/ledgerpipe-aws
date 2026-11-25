@@ -13,3 +13,6 @@ derby.log
 *.tfstate*
 .duckdb
 .venv39/
+venv/
+venv-*/
+.venv*/

@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ledgerpipe.asl import load_definition
+
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / "infra" / "statemachine" / "ledgerpipe-run.asl.json.tftpl"
 GOLD = ROOT / "sql" / "gold"
@@ -27,8 +29,15 @@ def subs() -> dict[str, str]:
         "run_report_arn": arn("run_report"),
         "glue_job_name": "ledgerpipe-transform",
         "athena_workgroup": "ledgerpipe",
-        "gold_queries": gold_queries(),
     }
+
+
+def raw() -> dict[str, str]:
+    return {"gold_queries": gold_queries()}
+
+
+def real_definition() -> dict[str, Any]:
+    return load_definition(TEMPLATE, subs(), raw())
 
 
 def good() -> dict[str, Any]:
@@ -46,3 +55,23 @@ def good() -> dict[str, Any]:
             "F": {"Type": "Fail"},
         },
     }
+
+
+CHOSEN = {"QualityChoice": "CopyToBronze"}
+WALKS: dict[str, tuple[dict[str, str], str]] = {
+    "Pass": (CHOSEN, "Succeeded"),
+    "Quality fail": ({}, "Rejected"),
+    "Glue fail": ({**CHOSEN, "Transform": "fail"}, "RunFailed"),
+    "Athena fail": ({**CHOSEN, "CreateViews/CreateView": "fail"}, "RunFailed"),
+    "Reject report fails": ({"ReportRejected": "fail"}, "RunFailed"),
+    "Failure report fails": (
+        {"QualityGate": "fail", "ReportFailed": "fail"},
+        "RunFailed",
+    ),
+}
+
+
+def outcome_text(outcomes: dict[str, str]) -> str:
+    if not outcomes:
+        return "none"
+    return ", ".join(f"`{name}={value}`" for name, value in outcomes.items())
