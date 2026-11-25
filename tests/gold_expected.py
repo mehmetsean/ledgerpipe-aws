@@ -9,8 +9,8 @@ Rows = Mapping[str, Sequence[Mapping[str, str]]]
 def trial_balance(tables: Rows) -> dict[tuple[str, str], tuple[int, int, int, int]]:
     accounts = {r["account_id"]: r for r in tables["chart_of_accounts"]}
     periods = sorted({r["period"] for r in tables["journal_lines"]})
-    debit: dict = defaultdict(int)
-    credit: dict = defaultdict(int)
+    debit: defaultdict[tuple[str, str], int] = defaultdict(int)
+    credit: defaultdict[tuple[str, str], int] = defaultdict(int)
     for r in tables["journal_lines"]:
         debit[(r["account_id"], r["period"])] += int(r["debit_cents"])
         credit[(r["account_id"], r["period"])] += int(r["credit_cents"])
@@ -28,8 +28,8 @@ def trial_balance(tables: Rows) -> dict[tuple[str, str], tuple[int, int, int, in
 
 def income(tables: Rows) -> dict[str, tuple[int, int, int]]:
     types = {r["account_id"]: r["account_type"] for r in tables["chart_of_accounts"]}
-    rev: dict = defaultdict(int)
-    exp: dict = defaultdict(int)
+    rev: defaultdict[str, int] = defaultdict(int)
+    exp: defaultdict[str, int] = defaultdict(int)
     for r in tables["journal_lines"]:
         net = int(r["debit_cents"]) - int(r["credit_cents"])
         kind = types[r["account_id"]]

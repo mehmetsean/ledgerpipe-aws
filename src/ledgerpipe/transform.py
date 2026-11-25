@@ -16,6 +16,16 @@ INT_MAX = 2**63 - 1
 INT_TEXT = re.compile(r"-?[0-9]{1,19}")
 DATE_TEXT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 PART_TEXT = re.compile(r"[A-Za-z0-9._-]{1,64}")
+REQUIRED = {
+    "debit_cents",
+    "credit_cents",
+    "amount_cents",
+    "posting_date",
+    "invoice_date",
+    "due_date",
+    "payment_date",
+    "receipt_date",
+}
 ARROW_TYPES = {"string": pa.string(), "integer": pa.int64(), "date": pa.date32()}
 
 
@@ -42,6 +52,8 @@ def _cast_cell(table: str, col: Column, raw: object) -> object:
     if col.type == "string":
         return raw
     if raw == "":
+        if col.name in REQUIRED:
+            raise TransformError(f"{where}: empty value not allowed")
         return None
     if col.type == "integer":
         if not INT_TEXT.fullmatch(raw):
@@ -85,18 +97,27 @@ def write_parquet(
         raise TransformError(
             f"{table}: unknown partition column {_short(partition_by)}"
         )
+    if out_dir.exists() and any(p.is_file() for p in out_dir.rglob("*")):
+        raise TransformError(f"{table}: output folder already has files")
     groups: dict[str, list[dict[str, object]]] = {}
+    seen: dict[str, str] = {}
     if partition_by is None:
         groups[""] = []
     for row in rows:
         cast = cast_row(table, row)
         key = ""
         if partition_by is not None:
-            key = str(cast.pop(partition_by))
+            value = cast.pop(partition_by)
+            key = "" if value is None else str(value)
             if not PART_TEXT.fullmatch(key):
                 raise TransformError(
                     f"{table}.{partition_by}: bad partition value {_short(key)!r}"
                 )
+        if seen.setdefault(key.lower(), key) != key:
+            raise TransformError(
+                f"{table}.{partition_by}: partition values differ only by case "
+                f"{_short(seen[key.lower()])!r} and {_short(key)!r}"
+            )
         groups.setdefault(key, []).append(cast)
     kept = [c for c in cols if c.name != partition_by]
     schema = _arrow_schema(kept)

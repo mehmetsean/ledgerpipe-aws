@@ -25,6 +25,7 @@ Callers open files with `encoding="utf-8", newline=""`. Size caps are the caller
 
 - No deploy to a real account is planned.
 - All data is synthetic. See [DATA.md](DATA.md).
+- The balance sheet view sums accounts by account type and assumes every account of a type has the same normal side, so a contra account would get the wrong sign.
 - The gold views are tested in DuckDB, not in Athena. A parse check with sqlglot in the Trino dialect covers syntax only.
 
 Decision support only. Not legal, tax, accounting or assurance advice. No guarantee of compliance.

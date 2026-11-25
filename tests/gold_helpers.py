@@ -1,5 +1,6 @@
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import duckdb
 
@@ -14,7 +15,12 @@ def gold_files() -> list[Path]:
 
 
 def build(tables: Rows, out_dir: Path) -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect()
+    con = duckdb.connect(
+        config={
+            "autoload_known_extensions": False,
+            "autoinstall_known_extensions": False,
+        }
+    )
     con.execute("CREATE SCHEMA ledger_silver")
     con.execute("CREATE SCHEMA ledger_gold")
     for name, rows in tables.items():
@@ -34,5 +40,5 @@ def build(tables: Rows, out_dir: Path) -> duckdb.DuckDBPyConnection:
     return con
 
 
-def fetch(con: duckdb.DuckDBPyConnection, sql: str) -> list[tuple]:
+def fetch(con: duckdb.DuckDBPyConnection, sql: str) -> list[tuple[Any, ...]]:
     return con.execute(sql).fetchall()

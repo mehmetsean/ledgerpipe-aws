@@ -10,7 +10,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ledgerpipe.schema import TABLES, columns
-from ledgerpipe.transform import TransformError, cast_row, write_parquet
+from ledgerpipe.transform import REQUIRED, TransformError, cast_row, write_parquet
 
 TEXT = st.text(alphabet=st.characters(blacklist_categories=["Cs"]), max_size=20)
 INTS = st.integers(min_value=-(2**63), max_value=2**63 - 1).map(str)
@@ -19,16 +19,19 @@ DATES = st.dates(min_value=date(1, 1, 1), max_value=date(9999, 12, 31)).map(
 )
 
 
-def cell(kind: str) -> st.SearchStrategy[str]:
+def cell(name: str, kind: str) -> st.SearchStrategy[str]:
     if kind == "string":
         return TEXT
-    if kind == "integer":
-        return st.one_of(INTS, st.just(""))
-    return st.one_of(DATES, st.just(""))
+    base = INTS if kind == "integer" else DATES
+    if name in REQUIRED:
+        return base
+    return st.one_of(base, st.just(""))
 
 
 def row_for(table: str) -> st.SearchStrategy[dict[str, str]]:
-    return st.fixed_dictionaries({c.name: cell(c.type) for c in TABLES[table].columns})
+    return st.fixed_dictionaries(
+        {c.name: cell(c.name, c.type) for c in TABLES[table].columns}
+    )
 
 
 def back_to_text(value: object) -> str:
@@ -90,11 +93,12 @@ def test_cast_row_types():
     row = clean_row(
         "journal_lines", line_no="3", debit_cents="-5", posting_date="2025-02-28"
     )
-    row["credit_cents"] = ""
     out = cast_row("journal_lines", row)
     assert out["line_no"] == 3
     assert out["debit_cents"] == -5
-    assert out["credit_cents"] is None
+    assert out["line_no"] == 3
+    empty = cast_row("vendors", clean_row("vendors", terms_days=""))
+    assert empty["terms_days"] is None
     assert out["posting_date"] == date(2025, 2, 28)
     assert out["memo"] == "x"
     assert list(out) == columns("journal_lines")
@@ -209,3 +213,66 @@ def test_file_schema_and_layout(tmp_path):
     assert table.schema.field("posting_date").type == pa.date32()
     assert table.schema.field("memo").type == pa.string()
     assert "period" not in table.schema.names
+
+
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("journal_lines", "debit_cents"),
+        ("journal_lines", "credit_cents"),
+        ("ap_invoices", "amount_cents"),
+        ("ar_receipts", "amount_cents"),
+        ("journal_lines", "posting_date"),
+        ("ap_invoices", "invoice_date"),
+        ("ap_invoices", "due_date"),
+        ("ar_invoices", "due_date"),
+        ("ap_payments", "payment_date"),
+        ("ar_receipts", "receipt_date"),
+    ],
+)
+def test_empty_required_cell(table, column):
+    row = clean_row(table, **{column: ""})
+    msg = f"{table}.{column}: empty value not allowed"
+    with pytest.raises(TransformError, match=re.escape(msg)):
+        cast_row(table, row)
+
+
+def test_none_partition_value(tmp_path):
+    row = clean_row("journal_lines", line_no="")
+    msg = "journal_lines.line_no: bad partition value ''"
+    with pytest.raises(TransformError, match=re.escape(msg)):
+        write_parquet("journal_lines", [row], tmp_path, partition_by="line_no")
+
+
+def test_integer_partition_value(tmp_path):
+    row = clean_row("journal_lines", line_no="7")
+    paths = write_parquet("journal_lines", [row], tmp_path, partition_by="line_no")
+    assert paths[0].parent.name == "line_no=7"
+
+
+def test_case_folded_partition_values(tmp_path):
+    rows = [
+        clean_row("journal_lines", period="2025-AB"),
+        clean_row("journal_lines", period="2025-ab"),
+    ]
+    msg = (
+        "journal_lines.period: partition values differ only by case "
+        "'2025-AB' and '2025-ab'"
+    )
+    with pytest.raises(TransformError, match=re.escape(msg)):
+        write_parquet("journal_lines", rows, tmp_path, partition_by="period")
+    assert list(tmp_path.rglob("*.parquet")) == []
+
+
+def test_output_folder_with_files(tmp_path):
+    row = clean_row("vendors")
+    write_parquet("vendors", [row], tmp_path)
+    msg = "vendors: output folder already has files"
+    with pytest.raises(TransformError, match=re.escape(msg)):
+        write_parquet("vendors", [row], tmp_path)
+    assert len(list(tmp_path.rglob("*.parquet"))) == 1
+
+
+def test_empty_output_folder_is_fine(tmp_path):
+    (tmp_path / "sub").mkdir()
+    assert len(write_parquet("vendors", [clean_row("vendors")], tmp_path)) == 1

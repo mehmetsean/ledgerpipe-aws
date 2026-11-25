@@ -182,15 +182,6 @@ def test_overpaid_invoice_is_open_and_buckets_reach_every_name(tmp_path):
     assert fetch(con, sql) == [(1000, "DAYS_61_90")]
 
 
-def test_all_five_bucket_names_in_expected_helper():
-    names = {expect.bucket(d) for d in [-5, 0, 1, 30, 31, 60, 61, 90, 91]}
-    assert names == {"CURRENT", "DAYS_1_30", "DAYS_31_60", "DAYS_61_90", "OVER_90"}
-    assert expect.bucket(30) == "DAYS_1_30"
-    assert expect.bucket(31) == "DAYS_31_60"
-    assert expect.bucket(90) == "DAYS_61_90"
-    assert expect.bucket(91) == "OVER_90"
-
-
 def load_batch(batch):
     tables = {}
     for table in TABLES:
@@ -332,8 +323,39 @@ def test_no_invoices_gives_empty_aging_and_full_ledger(tmp_path):
     assert fetch(con, sql) == [(12,)]
 
 
-def test_bucket_edges_in_sql(tmp_path):
-    tables = five_entries()
+KINDS = {
+    "ar": ("ar_invoices", "ar_receipts", "rpt_ar_aging"),
+    "ap": ("ap_invoices", "ap_payments", "rpt_ap_aging"),
+}
+FIVE = {"CURRENT", "DAYS_1_30", "DAYS_31_60", "DAYS_61_90", "OVER_90"}
+
+
+def invoice_line(kind, inv_id, inv_date, due, amount):
+    if kind == "ar":
+        return f"{inv_id}|C-1|N|{inv_date}|{due}|{amount}|JE2|X"
+    return f"{inv_id}|V-1|N|{inv_date}|{due}|{amount}|5000|JE2|X|Y"
+
+
+def payment_line(kind, pay_id, inv_id, day, amount):
+    if kind == "ar":
+        return f"{pay_id}|C-1|{inv_id}|{day}|{amount}|JE4|X"
+    return f"{pay_id}|V-1|{inv_id}|{day}|{amount}|ACH|JE4|X|Y"
+
+
+def aging_con(kind, tmp_path, invoices, payments, tables=None):
+    inv_table, pay_table, _ = KINDS[kind]
+    tables = tables or five_entries()
+    tables[inv_table] = table_rows(
+        inv_table, [invoice_line(kind, *row) for row in invoices]
+    )
+    tables[pay_table] = table_rows(
+        pay_table, [payment_line(kind, *row) for row in payments]
+    )
+    return build(with_empty(tables), tmp_path)
+
+
+@pytest.mark.parametrize("kind", ["ar", "ap"])
+def test_bucket_edges_in_sql(kind, tmp_path):
     edges = {
         "E0": ("2025-01-31", "CURRENT"),
         "E1": ("2025-01-30", "DAYS_1_30"),
@@ -343,14 +365,102 @@ def test_bucket_edges_in_sql(tmp_path):
         "E61": ("2024-12-01", "DAYS_61_90"),
         "E90": ("2024-11-02", "DAYS_61_90"),
         "E91": ("2024-11-01", "OVER_90"),
+        "EF": ("2025-02-15", "CURRENT"),
     }
-    lines = [f"{k}|C-1|N|2024-01-01|{due}|100|JE2|X" for k, (due, _) in edges.items()]
-    tables["ar_invoices"] = table_rows("ar_invoices", lines)
-    tables["ar_receipts"] = []
-    con = build(with_empty(tables), tmp_path)
+    invoices = [(k, "2024-01-01", due, 100) for k, (due, _) in edges.items()]
+    con = aging_con(kind, tmp_path, invoices, [])
     sql = (
-        "SELECT invoice_id, aging_bucket FROM ledger_gold.rpt_ar_aging "
+        f"SELECT invoice_id, aging_bucket FROM ledger_gold.{KINDS[kind][2]} "
         "WHERE month_end = DATE '2025-01-31'"
     )
     got = dict(fetch(con, sql))
     assert got == {k: bucket for k, (_, bucket) in edges.items()}
+    assert set(got.values()) == FIVE
+
+
+@pytest.mark.parametrize("kind", ["ar", "ap"])
+def test_overpaid_and_month_end_payment(kind, tmp_path):
+    invoices = [
+        ("X1", "2025-01-01", "2025-02-28", 1000),
+        ("X2", "2025-01-01", "2025-01-01", 1000),
+    ]
+    payments = [
+        ("P1", "X1", "2025-01-31", 1500),
+        ("P2", "X2", "2025-02-01", 200),
+    ]
+    con = aging_con(kind, tmp_path, invoices, payments)
+    sql = (
+        "SELECT month_end, invoice_id, balance_cents, aging_bucket "
+        f"FROM ledger_gold.{KINDS[kind][2]} ORDER BY 1, 2"
+    )
+    assert fetch(con, sql) == [
+        (date(2025, 1, 31), "X1", -500, "CURRENT"),
+        (date(2025, 1, 31), "X2", 1000, "DAYS_1_30"),
+        (date(2025, 2, 28), "X1", -500, "CURRENT"),
+        (date(2025, 2, 28), "X2", 800, "DAYS_31_60"),
+    ]
+
+
+@pytest.mark.parametrize("kind", ["ar", "ap"])
+def test_payment_before_invoice_date_counts(kind, tmp_path):
+    invoices = [("Y1", "2025-01-20", "2025-02-20", 1000)]
+    payments = [("P1", "Y1", "2025-01-10", 400)]
+    con = aging_con(kind, tmp_path, invoices, payments)
+    sql = (
+        f"SELECT month_end, balance_cents FROM ledger_gold.{KINDS[kind][2]} ORDER BY 1"
+    )
+    assert fetch(con, sql)[0] == (date(2025, 1, 31), 600)
+
+
+@pytest.mark.parametrize("kind", ["ar", "ap"])
+def test_invoice_after_last_month_end_is_absent(kind, tmp_path):
+    invoices = [("Z1", "2025-03-05", "2025-04-05", 1000)]
+    con = aging_con(kind, tmp_path, invoices, [])
+    assert fetch(con, f"SELECT * FROM ledger_gold.{KINDS[kind][2]}") == []
+
+
+@pytest.mark.parametrize("kind", ["ar", "ap"])
+def test_gap_period_has_no_month_end_row(kind, tmp_path):
+    tables = five_entries()
+    for row in tables["journal_lines"]:
+        if row["je_id"] in ("JE4", "JE5"):
+            row["period"] = "2025-03"
+            row["posting_date"] = "2025-03-10"
+    invoices = [("G1", "2025-01-10", "2025-01-20", 1000)]
+    con = aging_con(kind, tmp_path, invoices, [], tables)
+    sql = (
+        f"SELECT month_end, balance_cents FROM ledger_gold.{KINDS[kind][2]} ORDER BY 1"
+    )
+    assert fetch(con, sql) == [(date(2025, 1, 31), 1000), (date(2025, 3, 31), 1000)]
+
+
+def test_period_column_wins_over_posting_date(tmp_path):
+    tables = five_entries()
+    for row in tables["journal_lines"]:
+        if row["je_id"] == "JE4":
+            row["posting_date"] = "2025-03-01"
+    con = build(with_empty(tables), tmp_path)
+    sql = (
+        "SELECT period, debit_cents FROM ledger_gold.fct_trial_balance_monthly "
+        "WHERE account_id = '1000' ORDER BY 1"
+    )
+    assert fetch(con, sql) == [("2025-01", 100000), ("2025-02", 30000)]
+    sql = "SELECT posting_date FROM ledger_gold.fct_gl_line WHERE line_id = 'L7'"
+    assert fetch(con, sql) == [(date(2025, 3, 1),)]
+
+
+def test_line_with_unknown_account_is_left_out(tmp_path):
+    tables = five_entries()
+    extra = dict(tables["journal_lines"][0])
+    extra.update(line_id="L11", account_id="9999", debit_cents="100")
+    tables["journal_lines"].append(extra)
+    con = build(with_empty(tables), tmp_path)
+    assert fetch(con, "SELECT COUNT(*) FROM ledger_gold.fct_gl_line") == [(10,)]
+    sql = "SELECT SUM(debit_cents) FROM ledger_gold.fct_trial_balance_monthly"
+    assert fetch(con, sql) == [(212000,)]
+
+
+def test_extension_loading_is_off(tmp_path):
+    con = build(with_empty(five_entries()), tmp_path)
+    for name in ["autoload_known_extensions", "autoinstall_known_extensions"]:
+        assert fetch(con, f"SELECT current_setting('{name}')") == [(False,)]
