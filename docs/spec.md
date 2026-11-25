@@ -1,6 +1,6 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: early build. Built so far: the three handlers (tested with moto only), `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
+Status: early build. Built so far: the three handlers (tested with moto only), `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, `asl.py` with `steps.py`, the state machine template, the Airflow DAG file, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
 
 ## Problem
 
@@ -21,10 +21,10 @@ ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. P
    - Glue catalog: databases `ledger_bronze`, `ledger_silver`, `ledger_gold`; one table per synthbiz table in bronze (CSV) and silver (Parquet).
    - Glue job `ledgerpipe-transform` (Python shell type, Python 3.9): bronze CSV to silver Parquet.
    - Athena workgroup `ledgerpipe` with enforced settings, encrypted result location and a bytes-scanned cutoff per query.
-   - Airflow DAG file `dags/ledgerpipe_run.py` (not deployed; it calls the same Python functions as the Lambdas and Glue job and is tested offline, see Tests).
-   - Lambda functions: `on_landing` (trigger), `quality_gate`, `run_report`. Standard library plus boto3 and botocore, zipped with the archive provider. The package relies on the boto3 copy in the Lambda Python runtime, minimum Python 3.12.
+   - Airflow DAG file `dags/ledgerpipe_run.py` (built, not deployed; it calls Python functions from `src/ledgerpipe` and is tested offline, see Tests).
+   - Lambda functions: `on_landing` (trigger), `quality_gate`, `run_report`, and two planned functions that the state machine already names, `copy_to_bronze` and `swap_silver`. Standard library plus boto3 and botocore, zipped with the archive provider. The package relies on the boto3 copy in the Lambda Python runtime, minimum Python 3.12.
    - EventBridge: S3 EventBridge notifications on `landing`; one rule matching `manifest.json` object creation, target `on_landing`.
-   - Step Functions state machine `ledgerpipe-run` (ASL JSON from a template file).
+   - Step Functions state machine `ledgerpipe-run` (ASL JSON from a template file; the file is built, the Terraform that deploys it is planned).
    - IAM: one role per function, job and state machine; policies built with `aws_iam_policy_document`, naming exact bucket prefixes, table ARNs and function ARNs. No `*` action and no `*` resource except where an AWS API accepts no resource ARN; each such case is listed with a reason in docs/iam.md.
 2. Data quality checks as plain Python on the landing CSV, before any load.
 3. Gold layer as Athena views (`sql/gold/*.sql`), created by the state machine after each load. Definitions are in the Gold views section.
@@ -35,13 +35,13 @@ ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. P
 
 - No deploy to a real account, no remote state backend, no CI deploy job.
 - No Spark, no Delta Lake, no row-level MERGE. No streaming.
-- No deployed Airflow or MWAA. The DAG file is planned to be tested offline only; docs/orchestration.md maps each state to a DAG task.
+- No deployed Airflow or MWAA. The DAG file is tested offline only; docs/orchestration.md maps each state to a DAG task.
 - No LocalStack dependency (its Glue and Athena support needs a paid plan per https://docs.localstack.cloud/aws/licensing/ as read on 2026-11-24).
 - No real or employer data, no real account ids or ARNs. Placeholders only.
 
 ## Data flow and naming
 
-Every step below is planned, not built.
+Every step below is planned, not built, except that the state machine file for step 3 and its offline checks are built. In that file `quality_gate` already copies a rejected batch and writes the check report, so the reject path has one report state before `Fail`; docs/orchestration.md has the other choices.
 
 One batch = one synthbiz dataset (`synthbiz generate --format csv`, the ten tables, labels.csv and manifest.json; check: `python -m synthbiz generate --help` at the pinned tag). Column names are planned to be copied from `synthbiz.schema.columns()` at the pinned tag, and a test compares them with the CSV header row.
 
@@ -89,7 +89,7 @@ Each item is a design decision for planned behavior, not built behavior.
 - `transform.py`: `class TransformError(ValueError)`; `def cast_row(table: str, row: Mapping[str, str]) -> dict[str, object]`; `def write_parquet(table: str, rows: Iterable[Mapping[str, str]], out_dir: Path, partition_by: str | None = None) -> list[Path]`. Built. `cast_row` turns `integer` columns into Python ints (64 bit range, up to 19 digits) and `date` columns into dates (`YYYY-MM-DD` only); an empty integer or date cell becomes `None`, and an empty text cell stays an empty string. The money columns (`debit_cents`, `credit_cents`, `amount_cents`) and the date columns `posting_date`, `invoice_date`, `due_date`, `payment_date` and `receipt_date` must not be empty, because an empty cell would drop a line from a sum or put an invoice in the wrong aging bucket. A missing or extra column, an empty required cell, a bad value or a cell that is not text raises `TransformError` with the table and column; echoed values are cut to 80 characters. `write_parquet` writes `part-0.parquet` in `out_dir`, or, with `partition_by`, one `<column>=<value>/part-0.parquet` per value, and the partition column is left out of the files, as a Glue partition table expects. The value must match `[A-Za-z0-9._-]{1,64}`, so an empty cell is rejected, and two values that differ only by case raise `TransformError`, because a case-insensitive file system would merge them. `write_parquet` also raises `TransformError` when `out_dir` is a file or already holds any file, so stale partitions never mix with a new batch. It holds all rows in memory, writes a file with no rows for an empty unpartitioned table, and writes no file for an empty partitioned one. Types: `string`, `int64`, `date32`.
 - `glue_job.py`: `def main(argv: Sequence[str]) -> int` (thin wrapper: S3 paths in, `transform` calls, exit code).
 - `handlers/on_landing.py`, `handlers/quality_gate.py`, `handlers/run_report.py`: each `def handler(event: Mapping[str, Any], context: object)` returning a `TypedDict` result (built), with input shapes as `TypedDict`s; boto3 clients passed in through a small factory so tests inject moto clients.
-- `asl.py`: `def load_definition(path: Path, subs: Mapping[str, str]) -> dict[str, Any]`; `def validate(defn: Mapping[str, Any]) -> list[str]`; `def walk(defn: Mapping[str, Any], outcomes: Mapping[str, str]) -> list[str]` (returns the visited state names for a given set of task outcomes).
+- `asl.py` (built, with `AslError(ValueError)`): `def load_definition(path: Path, subs: Mapping[str, str]) -> dict[str, Any]`; `def validate(defn: Mapping[str, Any]) -> list[str]`; `def walk(defn: Mapping[str, Any], outcomes: Mapping[str, str]) -> list[str]` (returns the visited state names for a given set of task outcomes: a Task or Map state takes `ok` or `fail`, a Choice state takes the name of a target). `steps.py` (built): `bronze_key`, `silver_prefix`, `gold_files`, `quality_branch` and `fail`, the functions behind the DAG tasks that have no other Python function yet; `StepError(ValueError)` and `RunFailed(StepError)`. docs/orchestration.md lists the choices where this spec is silent.
 - `cost.py` (built): frozen dataclasses `PriceLine` (price, per, minimum, round_to, source URL, region, date read, note), `Prices` (eight lines loaded from `prices.toml` by `load_prices`), `RunUsage(lambda_gb_seconds: Decimal, lambda_requests: int, sfn_transitions: int, glue_dpu_seconds: Decimal, athena_bytes: Sequence[int], s3_puts: int, s3_gets: int)`, `CostItem` and `CostEstimate`; `def estimate(usage: RunUsage, prices: Prices) -> CostEstimate` (itemized, `Decimal`, applies the per-query minimum bytes and the minimum billed Glue duration listed in `prices.toml`, with the KMS key in `fixed_monthly`). Bad files and bad numbers raise `CostError`; display rounding and number limits are in docs/cost.md.
 
 ## Algorithm complexity
@@ -100,14 +100,14 @@ N landing rows in total, E journal entries, K key values, P periods, I open invo
 
 ## Tests
 
-The tests of the landing reader, manifest parser, planting helper, checksum decoder, quality checks, transform and gold views are built. Every other item in this section is planned, not built.
+The tests of the landing reader, manifest parser, planting helper, checksum decoder, quality checks, transform, gold views, state machine checks and walks, `steps.py` and the Airflow DAG are built. Every other item in this section is planned, not built.
 
 - moto: S3 (landing, copy, rejected prefix, `ChecksumSHA256` of single part and multipart uploads, built for the checksum cases), Glue catalog (create and get databases and tables, UpdateTable swap), Athena (workgroup create and get, `start_query_execution` call shape only), Step Functions (create and `start_execution`; two tests for a repeated name, one with the same input and one with a different input, see Data flow step 2), EventBridge (rule and target creation only).
 - Direct handler calls in pytest with sample S3 EventBridge event JSON and moto clients: complete batch starts one execution; missing file or bad hash starts none and names the file; repeated event starts nothing new.
-- Airflow DAG: `DagBag` import has no errors, the graph has no cycle, task order matches the state machine order, each task calls a function from `src/ledgerpipe`. apache-airflow is a pinned dependency group `airflow`, separate from the `dev` extra, so `make setup` and `make all` do not install it; it is planned to be installed only by the Airflow check target, and no server runs. THIRD_PARTY_NOTICES.md is planned to change in the same PR that adds the group.
+- Airflow DAG (built, `tests/test_dag.py`): `DagBag` import has no errors, the graph has no cycle, task order matches the state machine order, each task calls a function from `src/ledgerpipe`. apache-airflow is a pinned dependency group `airflow`, separate from the `dev` extra, so `make setup` and `make all` do not install it; it is installed only by `make airflow-check`, into its own environment, and no server runs. The test is skipped when Airflow is absent. `dags/` is outside the coverage measure, which covers `src/ledgerpipe`. THIRD_PARTY_NOTICES.md lists the group.
 - Data quality naming: each check in `quality.py` is listed in docs/quality.md with its severity and the rows it counts.
 - Silver swap: a moto test reads the partition locations after the swap and asserts every one points at the new batch.
-- ASL walk: every target state exists, every state is reachable, every Task has a Catch, every path ends in Succeed or Fail, no cycles; walks for pass, quality fail, Glue fail and Athena fail end in the expected state.
+- ASL walk (built, `tests/test_asl.py`, with a hypothesis test that every walk of the real file ends in Succeed or Fail): every target state exists, every state is reachable, every Task has a Catch, every path ends in Succeed or Fail, no cycles; walks for pass, quality fail, Glue fail and Athena fail end in the expected state.
 - DuckDB proof (built, `tests/test_gold.py`): `sql/gold/*.sql` run in DuckDB over the Parquet from `transform.write_parquet`. Expected values come from an independent pure Python sum over the landing CSV (`tests/gold_expected.py`, two synthbiz batches) and from a hand-derived five-entry fixture written next to the test, with an overpaid invoice, every aging bucket edge and a case with no invoices. Each gold file also parses with sqlglot in the Trino dialect (a parse check only).
 - Terraform: `terraform fmt -check`, `terraform validate`, `terraform test` with `mock_provider "aws"` and `command = plan` (assert public access blocks, KMS encryption, versioning, workgroup enforcement, the lifecycle rule filters (none expires a current batch prefix), IAM `statement` input blocks without `*` actions (asserted on the inputs, because the rendered JSON is a mock string under `mock_provider`), EventBridge pattern on `manifest.json`), tflint with the AWS ruleset pinned, checkov with `--skip-download`; every skipped check is listed in `.checkov.yaml` with a reason.
 - Property tests (hypothesis): random balanced entries pass; changing one line by one cent fails exactly that `je_id`; duplicated primary keys are counted exactly; `read_table` round-trips any field text (commas, quotes, newlines, non-ASCII) written by `csv.writer` (built); malformed input (bad UTF-8, short rows, wrong header) raises `LandingError` and nothing else (built); `cast_row` then Parquet then read back equals the input, for every table, with and without partitioning (built).
@@ -149,7 +149,7 @@ One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest an
 4. Transform to Parquet and the DuckDB gold proof (built).
 5. Cost estimate and prices file (built).
 6. Handlers with moto (built). The run report holds the event counts and timings; the check results and the cost estimate in it are planned for step 12.
-7. ASL file, walker and Airflow DAG.
+7. ASL file, walker and Airflow DAG (built).
 8. Terraform storage, catalog and Athena, with terraform test.
 9. Terraform compute, orchestration and IAM, with terraform test.
 10. tflint, checkov and the check pins.
@@ -163,11 +163,11 @@ See docs/adr.
 
 ## Repo layout
 
-Target layout. Only `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `sql/gold` and their tests exist today.
+Target layout. Only `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests exist today.
 
 ```
 dags/                  ledgerpipe_run.py (Airflow, not deployed)
-src/ledgerpipe/        schema, landing, manifest, planting, checksum, quality, transform, glue_job, asl, cost, handlers/
+src/ledgerpipe/        schema, landing, manifest, planting, checksum, quality, transform, glue_job, asl, steps, cost, handlers/
 sql/gold/              one view per file, shared by Athena and DuckDB
 infra/                 main.tf, variables.tf, outputs.tf, versions.tf
 infra/modules/         storage, catalog, compute, orchestration, athena, iam
@@ -187,7 +187,8 @@ Limits that name a test or check describe planned work, not built work.
 
 - Never ran on a real AWS account. No `terraform apply`, no real Lambda, Glue, Athena or Step Functions run.
 - View SQL is proven in DuckDB, whose dialect is close to but not the same as Athena's Trino engine. The sqlglot check parses the syntax only; date and interval typing, and window frame rules, are not checked against Trino. Accounts of one type are assumed to share the normal side, so a contra account would be summed with the wrong sign in the balance sheet. The moto Athena tests are planned to check call shapes only.
-- The Glue job and the state machine are planned to be checked by direct function calls and the ASL walk, not by running them in moto.
+- The state machine is checked by the ASL walk and the structure checks, not by running it in moto or on AWS. The Glue job is planned to be checked by direct function calls.
+- The Retry error names in the state machine (Lambda, Glue and Athena) were written from memory and no run confirms them. The DAG tasks `copy_to_bronze`, `transform`, `swap_silver` and `create_views` compute locations only and call no AWS API.
 - The moto S3 checksum test cannot show how real S3 marks a composite checksum: moto returns no `ChecksumType` and no `-N` suffix on the checksum for a multipart object, so the test relies on the `-N` suffix of the ETag, and `sha256_hex` also checks the other two signs. Real S3 is not called.
 - S3 to EventBridge delivery is not tested; handlers get sample event JSON.
 - Terraform mock providers return fake values; a passing plan does not prove apply works or that IAM allows every call at runtime. No IAM policy simulation is done.
