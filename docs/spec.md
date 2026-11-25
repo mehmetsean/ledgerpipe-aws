@@ -140,7 +140,7 @@ Output: docs/benchmark.md with the table, machine line and exact commands.
 
 ## CI
 
-One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest and `make glue39` on every push to main and every pull request (built); the same checks run locally with `make all`. The workflow also has a terraform job (fmt, validate, test; built). It is planned to run the same commands as `make all` as it grows: pytest with coverage, the DuckDB proof, tflint, checkov, and the benchmark in quick mode (equality only). Tool versions (Terraform, tflint, ruleset, checkov, Python) are planned to be pinned in one file and checked by `make all`. Python setup uses uv.
+One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest and `make glue39` on every push to main and every pull request (built); the same checks run locally with `make all`. The workflow also has a terraform job (fmt, validate, test, tflint, checkov and the pin check; built). It is planned to run the same commands as `make all` as it grows: the benchmark in quick mode (equality only). Tool versions (Terraform, tflint, the two rulesets, checkov) are pinned in `tools.pins` and checked by `make pins` (built); the Python version is not in that file. docs/checks.md lists the skipped checks. Python setup uses uv.
 
 ## Planned module order
 
@@ -153,7 +153,7 @@ One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest an
 7. ASL file, walker and Airflow DAG (built).
 8. Terraform storage, catalog and Athena, with terraform test (built).
 9. Terraform compute, orchestration and IAM, with terraform test (built).
-10. tflint, checkov and the check pins.
+10. tflint, checkov and the check pins (built).
 11. Benchmark and `scripts/reproduce_readme.py` with its fixture README test.
 12. Local demo and run report.
 13. Docs, README limits, `reproduce_readme.py --check` in `make all` and CI, and final CI.
@@ -164,7 +164,7 @@ See docs/adr.
 
 ## Repo layout
 
-Target layout. Built today: `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/modules/compute`, `infra/modules/iam`, `infra/modules/orchestration`, `infra/tests/`, `docs/iam.md`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `glue_job.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests.
+Target layout. Built today: `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/modules/compute`, `infra/modules/iam`, `infra/modules/orchestration`, `infra/tests/`, `docs/iam.md`, `docs/checks.md`, `.tflint.hcl`, `.checkov.yaml`, `tools.pins`, `scripts/check_pins.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `glue_job.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests.
 
 ```
 dags/                  ledgerpipe_run.py (Airflow, not deployed)
@@ -178,7 +178,7 @@ tests/                 unit, property, moto, asl, duckdb, regression
 benchmarks/            run.py, pandas_baseline.py
 demo/                  run_local.py, report template
 docs/                  design.md, iam.md, orchestration.md, cost.md, benchmark.md, adr/
-prices.toml  Makefile  pyproject.toml  .tflint.hcl  .checkov.yaml
+prices.toml  Makefile  pyproject.toml  .tflint.hcl  .checkov.yaml  tools.pins
 LICENSE  README.md  DATA.md  THIRD_PARTY_NOTICES.md
 ```
 

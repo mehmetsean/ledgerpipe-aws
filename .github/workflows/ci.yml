@@ -55,7 +55,19 @@ jobs:
             echo "terraform $v is too old: version 1.7 or newer is needed for mock providers" >&2
             exit 1
           fi
-      - run: make tf-fmt tf-validate tf-test tf-catalog-check
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: v0.66.0
+          tflint_wrapper: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/checkov-venv"
+          "$RUNNER_TEMP/checkov-venv/bin/pip" install --quiet "checkov==3.4.11"
+          echo "$RUNNER_TEMP/checkov-venv/bin" >> "$GITHUB_PATH"
+          echo "TFLINT_PLUGIN_DIR=$RUNNER_TEMP/tflint-plugins" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/tflint-plugins"
+      - run: make tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   ci:
     name: ci
