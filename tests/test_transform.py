@@ -276,3 +276,11 @@ def test_output_folder_with_files(tmp_path):
 def test_empty_output_folder_is_fine(tmp_path):
     (tmp_path / "sub").mkdir()
     assert len(write_parquet("vendors", [clean_row("vendors")], tmp_path)) == 1
+
+
+def test_output_path_is_a_file(tmp_path):
+    target = tmp_path / "file.txt"
+    target.write_text("x", encoding="utf-8")
+    msg = "vendors: output path is a file"
+    with pytest.raises(TransformError, match=re.escape(msg)):
+        write_parquet("vendors", [clean_row("vendors")], target)

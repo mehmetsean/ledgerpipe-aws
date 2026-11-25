@@ -97,6 +97,8 @@ def write_parquet(
         raise TransformError(
             f"{table}: unknown partition column {_short(partition_by)}"
         )
+    if out_dir.is_file():
+        raise TransformError(f"{table}: output path is a file")
     if out_dir.exists() and any(p.is_file() for p in out_dir.rglob("*")):
         raise TransformError(f"{table}: output folder already has files")
     groups: dict[str, list[dict[str, object]]] = {}
