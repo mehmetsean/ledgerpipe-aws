@@ -1,6 +1,6 @@
 # Orchestration
 
-The state machine is `infra/statemachine/ledgerpipe-run.asl.json.tftpl`. The Airflow DAG is `dags/ledgerpipe_run.py`. The DAG is not deployed and no Airflow server runs. Neither file has run on a real AWS account. The Terraform that deploys the state machine is not built.
+The state machine is `infra/statemachine/ledgerpipe-run.asl.json.tftpl`. The Airflow DAG is `dags/ledgerpipe_run.py`. The DAG is not deployed and no Airflow server runs. Neither file has run on a real AWS account. The Terraform that deploys the state machine is `infra/modules/orchestration/main.tf`; it has never been applied.
 
 ## State to DAG task
 
@@ -22,7 +22,7 @@ Every top-level state of the state machine, in file order. The test `tests/test_
 | `ReportFailed` | `report_failed` | `steps.run_report_handler` with status `failed` |
 | `RunFailed` | `run_failed` | `steps.fail` |
 
-The DAG tasks `copy_to_bronze`, `transform`, `swap_silver` and `create_views` only compute the locations and file names that the real step uses, and their `doc_md` says so. They call no AWS API. The handlers for the copy and the swap, and the Glue job script, are built as Python code; the Terraform that deploys them is planned. The DAG is a map of the flow that can be checked offline, not a second implementation of it. The other tasks call helpers in `src/ledgerpipe`; the real work is in the handlers.
+The DAG tasks `copy_to_bronze`, `transform`, `swap_silver` and `create_views` only compute the locations and file names that the real step uses, and their `doc_md` says so. They call no AWS API. The handlers for the copy and the swap, and the Glue job script, are built as Python code, and the Terraform that deploys them is in `infra/modules/compute`. The DAG is a map of the flow that can be checked offline, not a second implementation of it. The other tasks call helpers in `src/ledgerpipe`; the real work is in the handlers.
 
 The two report tasks and the gate task check the batch id (`[a-z0-9-]{1,40}`) and each bucket name (3 to 63 characters of `a-z`, `0-9` and `-`, no dash at either end) before the handler is called. A bad value from `dag_run.conf` stops the task with a `StepError`. The DAG renders templates as native objects, so a batch id of only digits arrives as a number and the check refuses it with "must be text". The handlers accept such an id. This is a known limit of the DAG.
 
@@ -36,8 +36,8 @@ If `report_failed` itself fails, `run_failed` still runs, as `RunFailed` follows
 - Run report times come from the Step Functions context object: `$$.Execution.StartTime` and `$$.State.EnteredTime`.
 - Retry. The four Lambda service errors `Lambda.ServiceException`, `Lambda.AWSLambdaException`, `Lambda.SdkClientException` and `Lambda.TooManyRequestsException` are retried three times by every Lambda task. The first three are listed on https://docs.aws.amazon.com/step-functions/latest/dg/sfn-best-practices.html and `Lambda.TooManyRequestsException` on the error handling page above, both read 2026-11-25. The Glue task retries only `Glue.ConcurrentRunsExceededException`. The Athena task retries `Athena.TooManyRequestsException`. The Glue and Athena error names are not on the pages read and were not checked against a real run. Retries are not part of a walk. The `CreateViews` Map state has no Retry of its own: the Athena task inside it retries on its own.
 - Timeouts: 300 seconds for Lambda and Athena tasks, 3600 seconds for the Glue job.
-- `CreateViews` is a Map state with `MaxConcurrency` 1. Its items come from the Pass state `GoldQueries`. The placeholder `${gold_queries}` stands for a JSON list of `{"name", "sql"}` objects, one per file in `sql/gold`, in name order. The loader in `asl.py` puts the text in before it reads the JSON, and the Terraform template is planned to do the same. A Map state cannot send an inner failure to a state outside it, so the inner task ends in a `Fail` state and the Map state has its own Catch.
-- The Lambda handlers `copy_to_bronze` and `swap_silver` are built (see design.md). Their ARNs are placeholders in the template, because the Terraform that deploys them is planned.
+- `CreateViews` is a Map state with `MaxConcurrency` 1. Its items come from the Pass state `GoldQueries`. The placeholder `${gold_queries}` stands for a JSON list of `{"name", "sql"}` objects, one per file in `sql/gold`, in name order. The loader in `asl.py` puts the text in before it reads the JSON, and `templatefile` with `jsonencode` does the same in `infra/modules/orchestration`; `infra/tests/orchestration.tftest.hcl` checks the filled definition. A Map state cannot send an inner failure to a state outside it, so the inner task ends in a `Fail` state and the Map state has its own Catch.
+- The Lambda handlers `copy_to_bronze` and `swap_silver` are built (see design.md). Their ARNs are placeholders in the template; the Terraform fills them with the ARNs of the deployed functions.
 
 ## Loader
 
