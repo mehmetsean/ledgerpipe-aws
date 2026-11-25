@@ -24,7 +24,7 @@ Callers open files with `encoding="utf-8", newline=""`. Size caps are the caller
 ## Limits
 
 - No deploy to a real account is planned.
-- Cost figures are an estimate from a dated price file and local usage, not a bill. Some prices in `prices.toml` are marked "check source".
+- Cost figures are an estimate from a dated price file and local usage, not a bill. Some prices in `prices.toml` are marked "not confirmed: check source".
 - All data is synthetic. See [DATA.md](DATA.md).
 - The balance sheet view sums accounts by account type and assumes every account of a type has the same normal side, so a contra account would get the wrong sign.
 - The gold views are tested in DuckDB, not in Athena. A parse check with sqlglot in the Trino dialect covers syntax only.

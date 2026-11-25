@@ -1,7 +1,9 @@
+import os
 import re
-from dataclasses import replace
-from datetime import date
+from dataclasses import fields, replace
+from datetime import date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
@@ -10,8 +12,12 @@ from hypothesis import strategies as st
 from ledgerpipe.cost import (
     DEFAULT_PRICES_PATH,
     LABEL,
+    MAX_FILE_BYTES,
     CostError,
+    CostEstimate,
+    CostItem,
     PriceLine,
+    Prices,
     RunUsage,
     as_text,
     estimate,
@@ -19,11 +25,15 @@ from ledgerpipe.cost import (
     parse_prices,
 )
 
+ROOT = Path(__file__).resolve().parent.parent
 GOOD = DEFAULT_PRICES_PATH.read_text(encoding="utf-8")
-PRICES = parse_prices(GOOD)
-MAX_VALUE = 10**31 - 1
+TODAY = date(2026, 11, 25)
+PRICES = parse_prices(GOOD, TODAY)
+MAX_VALUE = 10**30 - 1
 MIN_BYTES = 10485760
 MEGABYTE = 1048576
+SOURCE_ERROR = "source: must be an https://aws.amazon.com/ page address"
+HIDDEN_ERROR = "must not contain control or hidden characters"
 
 
 def usage(**changes):
@@ -44,49 +54,110 @@ def item(result, name):
     return [i for i in result.items if i.name == name][0]
 
 
-def edit(old, new):
-    assert old in GOOD
-    return GOOD.replace(old, new, 1)
+def block_of(name):
+    start = GOOD.index(f"[{name}]")
+    end = GOOD.find("\n[", start + 1)
+    return GOOD[start:] if end == -1 else GOOD[start:end]
 
 
 def s3_get_edit(old, new):
-    block = GOOD.split("[s3_get]")[1].split("[kms_key_month]")[0]
+    block = block_of("s3_get")
     assert old in block
     return GOOD.replace(block, block.replace(old, new, 1), 1)
 
 
-def fails(text, message):
+def fails(text, message, today=TODAY):
     with pytest.raises(CostError, match=re.escape(message)):
-        parse_prices(text)
+        parse_prices(text, today)
 
 
-def test_default_file_loads_with_source_region_and_date():
+def good_line(**changes):
+    return replace(PRICES.s3_get, **changes)
+
+
+def unchecked_line(**changes):
+    made = object.__new__(PriceLine)
+    for field in fields(PriceLine):
+        value = changes.get(field.name, getattr(PRICES.s3_get, field.name))
+        object.__setattr__(made, field.name, value)
+    return made
+
+
+TABLES = (
+    "lambda_gb_second",
+    "lambda_request",
+    "sfn_transition",
+    "glue_dpu_second",
+    "athena_scan",
+    "s3_put",
+    "s3_get",
+    "kms_key_month",
+)
+
+
+def test_default_path_is_the_file_next_to_src_in_a_checkout():
+    assert DEFAULT_PRICES_PATH == ROOT / "prices.toml"
+    assert DEFAULT_PRICES_PATH.is_file()
+
+
+def test_default_file_loads_with_real_clock():
     assert load_prices() == PRICES
-    for line in (
-        PRICES.lambda_gb_second,
-        PRICES.lambda_request,
-        PRICES.sfn_transition,
-        PRICES.glue_dpu_second,
-        PRICES.athena_scan,
-        PRICES.s3_put,
-        PRICES.s3_get,
-        PRICES.kms_key_month,
-    ):
-        assert line.source.startswith("https://aws.amazon.com/")
-        assert line.region == "us-east-1"
-        assert line.date_read == date(2026, 11, 25)
-        assert line.note
 
 
-def test_default_file_values_written_by_hand():
-    assert PRICES.lambda_gb_second.price == Decimal("0.0000166667")
-    assert PRICES.lambda_request.price == Decimal("0.20")
-    assert PRICES.lambda_request.per == Decimal(1000000)
-    assert PRICES.glue_dpu_second.per == Decimal(3600)
-    assert PRICES.glue_dpu_second.minimum == Decimal(60)
-    assert PRICES.athena_scan.minimum == Decimal(MIN_BYTES)
-    assert PRICES.athena_scan.round_to == Decimal(MEGABYTE)
-    assert PRICES.kms_key_month.price == Decimal("1.00")
+@pytest.mark.parametrize(
+    ("table", "price", "per", "minimum", "round_to", "url"),
+    [
+        ("lambda_gb_second", "0.0000166667", "1", "0", "1", "lambda/pricing/"),
+        ("lambda_request", "0.20", "1000000", "0", "1", "lambda/pricing/"),
+        ("sfn_transition", "0.025", "1000", "0", "1", "step-functions/pricing/"),
+        ("glue_dpu_second", "0.44", "3600", "60", "1", "glue/pricing/"),
+        (
+            "athena_scan",
+            "5.00",
+            "1000000000000",
+            "10485760",
+            "1048576",
+            "athena/pricing/",
+        ),
+        ("s3_put", "0.005", "1000", "0", "1", "s3/pricing/"),
+        ("s3_get", "0.0004", "1000", "0", "1", "s3/pricing/"),
+        ("kms_key_month", "1.00", "1", "0", "1", "kms/pricing/"),
+    ],
+)
+def test_each_table_matches_hand_written_values(
+    table, price, per, minimum, round_to, url
+):
+    line = getattr(PRICES, table)
+    assert line.price == Decimal(price)
+    assert line.per == Decimal(per)
+    assert line.minimum == Decimal(minimum)
+    assert line.round_to == Decimal(round_to)
+    assert line.source == "https://aws.amazon.com/" + url
+    assert line.region == "us-east-1"
+    assert line.date_read == date(2026, 11, 25)
+
+
+def test_every_table_is_covered_by_the_hand_written_list():
+    assert tuple(f.name for f in fields(Prices)) == TABLES
+
+
+def test_unconfirmed_notes_do_not_look_confirmed():
+    seen = 0
+    for name in TABLES:
+        note = getattr(PRICES, name).note
+        if "check source" in note:
+            seen += 1
+            assert "not confirmed: check source" in note
+    assert seen == 4
+
+
+def test_docs_state_the_numbers_in_the_price_file():
+    doc = (ROOT / "docs" / "cost.md").read_text(encoding="utf-8")
+    assert str(PRICES.athena_scan.minimum) == "10485760"
+    assert str(PRICES.athena_scan.round_to) == "1048576"
+    assert str(PRICES.glue_dpu_second.minimum) == "60"
+    for number in ("10485760", "1048576", "60"):
+        assert number in doc
 
 
 def test_regression_hand_computed_total():
@@ -111,6 +182,42 @@ def test_regression_hand_computed_total():
     assert item(result, "s3_puts").cost == Decimal("0.001")
     assert item(result, "s3_gets").cost == Decimal("0.0004")
     assert result.run_total == Decimal("0.01452814943")
+    assert as_text(result).splitlines() == [
+        LABEL,
+        "lambda_gb_seconds: 12.5 GB-second = 0.0002083338 USD",
+        "lambda_requests: 3000 request = 0.0006000000 USD",
+        "sfn_transitions: 40 transition = 0.0010000000 USD",
+        "glue_dpu_seconds: 90 DPU-second = 0.0110000000 USD",
+        "athena_bytes: 63963136 byte = 0.0003198157 USD",
+        "s3_puts: 200 request = 0.0010000000 USD",
+        "s3_gets: 1000 request = 0.0004000000 USD",
+        "run total: 0.0145281494 USD",
+        "fixed monthly kms_key: 1.0000000000 USD per month",
+    ]
+
+
+def test_as_text_rounds_half_up_not_half_even():
+    made = CostEstimate(
+        items=(
+            CostItem("a", Decimal(1), "unit", Decimal("0.00000000025")),
+            CostItem("b", Decimal(1), "unit", Decimal("0.00000000015")),
+        ),
+        fixed_monthly=(),
+        run_total=Decimal("0.00000000045"),
+    )
+    assert as_text(made).splitlines() == [
+        LABEL,
+        "a: 1 unit = 0.0000000003 USD",
+        "b: 1 unit = 0.0000000002 USD",
+        "run total: 0.0000000005 USD",
+    ]
+
+
+def test_estimate_keeps_exact_values_while_text_rounds():
+    result = estimate(usage(athena_bytes=[1]), PRICES)
+    assert item(result, "athena_bytes").cost == Decimal("0.0000524288")
+    assert "athena_bytes: 10485760 byte = 0.0000524288 USD" in as_text(result)
+    assert "E-" not in as_text(result)
 
 
 def test_fixed_monthly_is_apart_from_run_total():
@@ -125,18 +232,7 @@ def test_output_is_labeled_an_estimate():
     result = estimate(usage(), PRICES)
     assert result.label == LABEL
     assert "Estimate" in result.label and "Not a bill" in result.label
-    lines = as_text(result).splitlines()
-    assert lines[0] == LABEL
-    assert lines[-1] == "fixed monthly kms_key: 1.00 USD per month"
-    assert lines[-2] == "run total: 0.0000000000 USD"
-
-
-def test_as_text_has_no_exponent_notation():
-    result = estimate(usage(athena_bytes=[1]), PRICES)
-    lines = as_text(result).splitlines()
-    assert "athena_bytes: 10485760 byte = 0.0000524288 USD" in lines
-    assert "lambda_gb_seconds: 0 GB-second = 0.0000000000 USD" in lines
-    assert not [x for x in lines if "E-" in x or "E+" in x]
+    assert as_text(result).splitlines()[0] == LABEL
 
 
 def test_athena_minimum_boundaries():
@@ -158,6 +254,12 @@ def test_athena_minimum_applies_to_each_query():
     assert item(result, "athena_bytes").cost == Decimal("0.0001572864")
 
 
+def test_athena_three_queries_with_a_rounding_step():
+    result = estimate(usage(athena_bytes=[10485761, 1, 20971520]), PRICES)
+    assert item(result, "athena_bytes").quantity == Decimal(42991616)
+    assert item(result, "athena_bytes").cost == Decimal("0.00021495808")
+
+
 def test_glue_minimum_boundaries():
     for seconds, billed in (("0", 0), ("1", 60), ("59", 60), ("60", 60), ("61", 61)):
         result = estimate(usage(glue_dpu_seconds=Decimal(seconds)), PRICES)
@@ -175,15 +277,32 @@ def test_exact_maximum_usage_is_accepted_and_next_value_rejected():
         s3_gets=MAX_VALUE,
     )
     result = estimate(big, PRICES)
-    assert item(result, "s3_puts").cost == Decimal("49999999999999999999999999.999995")
+    assert item(result, "s3_puts").cost == Decimal("4999999999999999999999999.999995")
     assert result.run_total > 0
-    for name, value in (
-        ("lambda_gb_seconds", Decimal(10**31)),
-        ("lambda_requests", 10**31),
-        ("athena_bytes", [10**31]),
+    with pytest.raises(
+        CostError,
+        match=re.escape(
+            "s3_puts: too many digits, got 1000000000000000000000000000000"
+        ),
     ):
-        with pytest.raises(CostError, match=r"too large"):
-            usage(**{name: value})
+        usage(s3_puts=10**30)
+
+
+def test_digit_cap_keeps_the_math_exact_inside_the_precision():
+    nines = Decimal("0." + "9" * 30)
+    line = good_line(price=nines, per=Decimal(1))
+    prices = replace(PRICES, s3_get=line)
+    result = estimate(usage(s3_gets=MAX_VALUE), prices)
+    assert item(result, "s3_gets").cost == Decimal(
+        "999999999999999999999999999998.000000000000000000000000000001"
+    )
+
+
+def test_arithmetic_error_becomes_cost_error():
+    huge = unchecked_line(price=Decimal("1E+999999"), per=Decimal("1E-999999"))
+    prices = replace(PRICES, s3_get=huge)
+    with pytest.raises(CostError, match=re.escape("estimate: Overflow")):
+        estimate(usage(s3_gets=5), prices)
 
 
 @given(
@@ -238,8 +357,7 @@ def test_zero_other_usage_gives_only_athena_and_fixed(queries):
             assert other.cost == 0
     assert result.run_total == item(result, "athena_bytes").cost
     assert len(result.items) == 7
-    floor = len(queries) * Decimal("0.0000524288")
-    assert result.run_total >= floor
+    assert result.run_total >= len(queries) * Decimal("0.0000524288")
 
 
 def test_run_usage_copies_queries_into_a_tuple():
@@ -249,71 +367,181 @@ def test_run_usage_copies_queries_into_a_tuple():
     assert made.athena_bytes == (1, 2)
 
 
-@pytest.mark.parametrize(
-    ("changes", "message"),
-    [
-        (
-            {"lambda_gb_seconds": Decimal(-1)},
-            "lambda_gb_seconds: must not be negative, got Decimal('-1')",
-        ),
-        (
-            {"glue_dpu_seconds": Decimal("NaN")},
-            "glue_dpu_seconds: must be finite, got Decimal('NaN')",
-        ),
-        (
-            {"glue_dpu_seconds": Decimal("Infinity")},
-            "glue_dpu_seconds: must be finite, got Decimal('Infinity')",
-        ),
-        ({"lambda_gb_seconds": 1.5}, "lambda_gb_seconds: expected a number, got 1.5"),
-        ({"lambda_gb_seconds": True}, "lambda_gb_seconds: expected a number, got True"),
-        ({"lambda_requests": -1}, "lambda_requests: must not be negative, got -1"),
-        ({"s3_puts": 1.5}, "s3_puts: expected an integer, got 1.5"),
-        ({"s3_gets": True}, "s3_gets: expected an integer, got True"),
-        (
-            {"sfn_transitions": 10**31},
-            "sfn_transitions: too large, got 10000000000000000000000000000000",
-        ),
-        ({"athena_bytes": [5, -1]}, "athena_bytes: must not be negative, got -1"),
-        ({"athena_bytes": ["5"]}, "athena_bytes: expected an integer, got '5'"),
-    ],
-)
+def test_many_athena_queries_have_no_cap():
+    result = estimate(usage(athena_bytes=[0] * 5000), PRICES)
+    assert item(result, "athena_bytes").quantity == Decimal(5000 * MIN_BYTES)
+
+
+USAGE_ERRORS = [
+    (
+        {"lambda_gb_seconds": Decimal(-1)},
+        "lambda_gb_seconds: must not be negative, got Decimal('-1')",
+    ),
+    (
+        {"glue_dpu_seconds": Decimal("NaN")},
+        "glue_dpu_seconds: must be finite, got Decimal('NaN')",
+    ),
+    (
+        {"glue_dpu_seconds": Decimal("Infinity")},
+        "glue_dpu_seconds: must be finite, got Decimal('Infinity')",
+    ),
+    ({"lambda_gb_seconds": 1.5}, "lambda_gb_seconds: expected a number, got 1.5"),
+    ({"lambda_gb_seconds": True}, "lambda_gb_seconds: expected a number, got True"),
+    (
+        {"lambda_gb_seconds": Decimal("1E+31")},
+        "lambda_gb_seconds: too large, got Decimal('1E+31')",
+    ),
+    (
+        {"lambda_gb_seconds": Decimal("1E-31")},
+        "lambda_gb_seconds: too small, got Decimal('1E-31')",
+    ),
+    (
+        {"lambda_gb_seconds": Decimal("0E-61")},
+        "lambda_gb_seconds: exponent out of range, got Decimal('0E-61')",
+    ),
+    (
+        {"lambda_gb_seconds": Decimal("0E+61")},
+        "lambda_gb_seconds: exponent out of range, got Decimal('0E+61')",
+    ),
+    (
+        {"lambda_gb_seconds": Decimal("1." + "0" * 30)},
+        "lambda_gb_seconds: too many digits, got Decimal('1." + "0" * 30 + "')",
+    ),
+    ({"lambda_requests": -1}, "lambda_requests: must not be negative, got -1"),
+    ({"s3_puts": 1.5}, "s3_puts: expected an integer, got 1.5"),
+    ({"s3_gets": True}, "s3_gets: expected an integer, got True"),
+    (
+        {"sfn_transitions": 10**30},
+        "sfn_transitions: too many digits, got 1000000000000000000000000000000",
+    ),
+    ({"athena_bytes": [5, -1]}, "athena_bytes: must not be negative, got -1"),
+    ({"athena_bytes": ["5"]}, "athena_bytes: expected an integer, got '5'"),
+    ({"athena_bytes": "5"}, "athena_bytes: expected a list of integers, got '5'"),
+    (
+        {"athena_bytes": b"\x01\x02"},
+        "athena_bytes: expected a list of integers, got b'\\x01\\x02'",
+    ),
+    (
+        {"athena_bytes": bytearray(b"\x01")},
+        "athena_bytes: expected a list of integers, got bytearray(b'\\x01')",
+    ),
+    ({"athena_bytes": 5}, "athena_bytes: expected a list of integers, got 5"),
+    ({"athena_bytes": {1, 2}}, "athena_bytes: expected a list of integers, got {1, 2}"),
+]
+
+
+@pytest.mark.parametrize(("changes", "message"), USAGE_ERRORS)
 def test_run_usage_rejects_bad_values(changes, message):
     with pytest.raises(CostError, match=re.escape(message)):
         usage(**changes)
 
 
-def line(**changes):
-    return replace(PRICES.s3_get, **changes)
+LINE_ERRORS = [
+    ({"price": Decimal(-1)}, "price: must not be negative, got Decimal('-1')"),
+    ({"price": "0.1"}, "price: expected a number, got '0.1'"),
+    ({"price": Decimal("1E+999")}, "price: too large, got Decimal('1E+999')"),
+    ({"per": Decimal("1E-999")}, "per: too small, got Decimal('1E-999')"),
+    ({"round_to": Decimal("1E-31")}, "round_to: too small, got Decimal('1E-31')"),
+    ({"minimum": Decimal("1E+31")}, "minimum: too large, got Decimal('1E+31')"),
+    ({"minimum": Decimal("NaN")}, "minimum: must be finite, got Decimal('NaN')"),
+    ({"per": Decimal(0)}, "per: must be above zero"),
+    ({"round_to": Decimal(0)}, "round_to: must be above zero"),
+    ({"source": "http://aws.amazon.com/s3/pricing/"}, SOURCE_ERROR),
+    ({"source": 5}, "source: expected text, got 5"),
+    ({"region": " "}, "region: must not be blank"),
+    ({"note": 5}, "note: expected text, got 5"),
+    ({"date_read": "2026-11-25"}, "date_read: expected a date, got '2026-11-25'"),
+    (
+        {"date_read": datetime(2026, 11, 25, 1, 2)},
+        "date_read: expected a date, got datetime.datetime(2026, 11, 25, 1, 2)",
+    ),
+]
 
 
-@pytest.mark.parametrize(
-    ("changes", "message"),
-    [
-        ({"price": Decimal(-1)}, "price: must not be negative, got Decimal('-1')"),
-        ({"price": "0.1"}, "price: expected a number, got '0.1'"),
-        ({"per": Decimal(0)}, "per: must be above zero"),
-        ({"round_to": Decimal(0)}, "round_to: must be above zero"),
-        (
-            {"source": "http://aws.amazon.com/s3/pricing/"},
-            "source: must start with https://aws.amazon.com/",
-        ),
-        ({"region": " "}, "region: must not be blank or contain NUL"),
-        ({"note": 5}, "note: expected text, got 5"),
-        ({"date_read": "2026-11-25"}, "date_read: expected a date, got '2026-11-25'"),
-    ],
-)
+@pytest.mark.parametrize(("changes", "message"), LINE_ERRORS)
 def test_price_line_rejects_direct_bad_values(changes, message):
     with pytest.raises(CostError, match=re.escape(message)):
-        line(**changes)
+        good_line(**changes)
 
 
 def test_price_line_direct_good_value():
-    assert isinstance(line(price=Decimal(0)), PriceLine)
+    assert good_line(price=Decimal(0)).price == 0
+
+
+@pytest.mark.parametrize("name", TABLES)
+def test_prices_rejects_a_non_price_line(name):
+    message = f"{name}: expected a price line, got None"
+    with pytest.raises(CostError, match=re.escape(message)):
+        replace(PRICES, **{name: None})
+
+
+def test_prices_rejects_a_dict():
+    with pytest.raises(
+        CostError, match=re.escape("s3_get: expected a price line, got {'price': 1}")
+    ):
+        replace(PRICES, s3_get={"price": 1})
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "https://aws.amazon.com.evil.example/s3/pricing/",
+        "https://aws.amazon.com@evil.example/s3/pricing/",
+        "https://user@aws.amazon.com/s3/pricing/",
+        "https://aws.amazon.com:444/s3/pricing/",
+        "https://evil.example/aws.amazon.com/",
+        "https://aws.amazon.co/s3/pricing/",
+        "https://AWS.amazon.com/s3/pricing/",
+        "https://aws.amazon.com/../s3/pricing/",
+        "https://aws.amazon.com/s3/./pricing/",
+        "https://aws.amazon.com/%2e%2e/pricing/",
+        "https://aws.amazon.com/s3/pricing/?x=1",
+        "https://aws.amazon.com/s3/pricing/#x",
+        "https://aws.amazon.com\\@evil.example/",
+        "ftp://aws.amazon.com/s3/",
+        "aws.amazon.com/s3/pricing/",
+        "https://[aws.amazon.com/",
+    ],
+)
+def test_source_must_be_an_exact_aws_page_address(source):
+    with pytest.raises(CostError, match=re.escape(SOURCE_ERROR)):
+        good_line(source=source)
+
+
+def test_source_good_address_is_accepted():
+    line = good_line(source="https://aws.amazon.com/s3/pricing/")
+    assert line.source == "https://aws.amazon.com/s3/pricing/"
+
+
+@pytest.mark.parametrize("char", ["​", " ", " ", "\x7f", "", "\ud800", "\n", "‮"])
+@pytest.mark.parametrize("field", ["region", "note"])
+def test_hidden_characters_are_rejected_in_text_fields(field, char):
+    message = f"{field}: {HIDDEN_ERROR}"
+    with pytest.raises(CostError, match=re.escape(message)):
+        good_line(**{field: "a" + char + "b"})
+
+
+def test_hidden_character_in_source_is_rejected():
+    with pytest.raises(CostError, match=re.escape(f"source: {HIDDEN_ERROR}")):
+        good_line(source="https://aws.amazon.com/s3/​pricing/")
+
+
+def test_hidden_character_from_the_file_is_rejected():
+    text = s3_get_edit('region = "us-east-1"', 'region = "us-east-\\u200b1"')
+    fails(text, f"s3_get.region: {HIDDEN_ERROR}")
+
+
+def test_lookalike_host_from_the_file_is_rejected():
+    text = s3_get_edit(
+        'source = "https://aws.amazon.com/s3/pricing/"',
+        'source = "https://aws.amazon.com.evil.example/s3/pricing/"',
+    )
+    fails(text, "s3_get." + SOURCE_ERROR)
 
 
 def test_bad_toml():
     with pytest.raises(CostError, match=re.escape("prices file is not valid TOML: ")):
-        parse_prices("[lambda_gb_second\nprice = ")
+        parse_prices("[lambda_gb_second\nprice = ", TODAY)
 
 
 def test_missing_table():
@@ -329,11 +557,8 @@ def test_unknown_table():
 
 
 def test_table_has_wrong_shape():
-    block = GOOD.split("[s3_get]")[1].split("[kms_key_month]")[0]
-    fails(
-        "s3_get = 5\n" + GOOD.replace("[s3_get]" + block, ""),
-        "s3_get: expected a table, got 5",
-    )
+    text = "s3_get = 5\n" + GOOD.replace(block_of("s3_get"), "")
+    fails(text, "s3_get: expected a table, got 5")
 
 
 def test_missing_key():
@@ -354,55 +579,58 @@ def test_number_field_is_not_text():
 def test_number_field_is_blank():
     fails(
         s3_get_edit('price = "0.0004"', 'price = "  "'),
-        "s3_get.price: must not be blank or contain NUL",
+        "s3_get.price: must not be blank",
     )
 
 
 def test_number_field_has_nul():
     fails(
         s3_get_edit('price = "0.0004"', 'price = "1\\u00002"'),
-        "s3_get.price: must not be blank or contain NUL",
+        f"s3_get.price: {HIDDEN_ERROR}",
     )
 
 
-def test_number_field_is_not_a_number():
+@pytest.mark.parametrize(
+    "text",
+    [
+        "abc",
+        "-1",
+        "+1",
+        "NaN",
+        "sNaN",
+        "Infinity",
+        "-Infinity",
+        "1e5",
+        "1_000",
+        " 1",
+        "1 ",
+        "1.",
+        ".5",
+        "0x10",
+        "١٢",
+        "1" * 41,
+    ],
+)
+def test_number_text_must_be_plain_digits(text):
     fails(
-        s3_get_edit('price = "0.0004"', 'price = "abc"'),
-        "s3_get.price: not a number, got 'abc'",
+        s3_get_edit('price = "0.0004"', f'price = "{text}"'),
+        f"s3_get.price: not a number, got {text!r}",
     )
 
 
-def test_negative_price():
+def test_too_many_digits_in_file_number():
+    text = "1" * 31
     fails(
-        s3_get_edit('price = "0.0004"', 'price = "-1"'),
-        "s3_get.price: must not be negative, got Decimal('-1')",
+        s3_get_edit('price = "0.0004"', f'price = "{text}"'),
+        f"s3_get.price: too many digits, got Decimal('{text}')",
     )
 
 
-@pytest.mark.parametrize("word", ["NaN", "sNaN", "Infinity", "-Infinity"])
-def test_non_finite_price(word):
-    text = s3_get_edit('price = "0.0004"', f'price = "{word}"')
-    with pytest.raises(
-        CostError, match=r"s3_get\.price: must (be finite|not be negative)"
-    ):
-        parse_prices(text)
-
-
-def test_nan_price_exact_text():
+def test_tiny_file_number_is_too_small():
+    text = "0." + "0" * 31 + "1"
     fails(
-        s3_get_edit('price = "0.0004"', 'price = "NaN"'),
-        "s3_get.price: must be finite, got Decimal('NaN')",
-    )
-    fails(
-        s3_get_edit('price = "0.0004"', 'price = "Infinity"'),
-        "s3_get.price: must be finite, got Decimal('Infinity')",
-    )
-
-
-def test_huge_price():
-    fails(
-        s3_get_edit('price = "0.0004"', 'price = "1e999"'),
-        "s3_get.price: too large, got Decimal('1E+999')",
+        s3_get_edit('price = "0.0004"', f'price = "{text}"'),
+        "s3_get.price: too small, got Decimal('1E-32')",
     )
 
 
@@ -424,20 +652,29 @@ def test_toml_date_value_is_rejected():
     )
 
 
-def test_bad_source():
+def test_future_date_is_rejected_and_same_day_is_accepted():
+    assert parse_prices(GOOD, date(2026, 11, 25)).s3_get.date_read == TODAY
+    fails(
+        GOOD,
+        "lambda_gb_second.date_read: is in the future, got '2026-11-25'",
+        today=date(2026, 11, 24),
+    )
+
+
+def test_bad_source_from_file():
     fails(
         s3_get_edit(
             'source = "https://aws.amazon.com/s3/pricing/"',
             'source = "https://example.com/"',
         ),
-        "s3_get.source: must start with https://aws.amazon.com/",
+        "s3_get." + SOURCE_ERROR,
     )
 
 
 def test_blank_region():
     fails(
         s3_get_edit('region = "us-east-1"', 'region = ""'),
-        "s3_get.region: must not be blank or contain NUL",
+        "s3_get.region: must not be blank",
     )
 
 
@@ -447,7 +684,50 @@ def test_missing_file(tmp_path):
         CostError,
         match=re.escape(f"prices file {path}: cannot read (FileNotFoundError)"),
     ):
-        load_prices(path)
+        load_prices(path, TODAY)
+
+
+def test_directory_is_not_a_regular_file(tmp_path):
+    with pytest.raises(
+        CostError, match=re.escape(f"prices file {tmp_path}: not a regular file")
+    ):
+        load_prices(tmp_path, TODAY)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no mkfifo")
+def test_fifo_is_not_a_regular_file(tmp_path):
+    path = tmp_path / "pipe.toml"
+    os.mkfifo(path)
+    with pytest.raises(
+        CostError, match=re.escape(f"prices file {path}: not a regular file")
+    ):
+        load_prices(path, TODAY)
+
+
+@pytest.mark.skipif(not hasattr(os, "chmod"), reason="no chmod")
+def test_unreadable_file(tmp_path):
+    path = tmp_path / "locked.toml"
+    path.write_text(GOOD, encoding="utf-8")
+    path.chmod(0)
+    if os.access(path, os.R_OK):
+        pytest.skip("running with rights that ignore modes")
+    with pytest.raises(
+        CostError, match=re.escape(f"prices file {path}: cannot read (PermissionError)")
+    ):
+        load_prices(path, TODAY)
+
+
+def test_oversize_file_is_rejected_and_the_limit_is_accepted(tmp_path):
+    path = tmp_path / "big.toml"
+    pad = "#" * (MAX_FILE_BYTES - len(GOOD.encode("utf-8")) - 1) + "\n"
+    path.write_text(GOOD + pad, encoding="utf-8")
+    assert path.stat().st_size == MAX_FILE_BYTES
+    assert load_prices(path, TODAY) == PRICES
+    path.write_text(GOOD + pad + "#", encoding="utf-8")
+    with pytest.raises(
+        CostError, match=re.escape(f"prices file {path}: larger than 65536 bytes")
+    ):
+        load_prices(path, TODAY)
 
 
 def test_non_utf8_file(tmp_path):
@@ -456,21 +736,21 @@ def test_non_utf8_file(tmp_path):
     with pytest.raises(
         CostError, match=re.escape(f"prices file {path}: not valid UTF-8")
     ):
-        load_prices(path)
+        load_prices(path, TODAY)
 
 
 def test_file_with_bad_toml(tmp_path):
     path = tmp_path / "bad.toml"
     path.write_text("[oops", encoding="utf-8")
     with pytest.raises(CostError, match=re.escape("prices file is not valid TOML: ")):
-        load_prices(path)
+        load_prices(path, TODAY)
 
 
 @settings(max_examples=200)
 @given(st.text(max_size=300))
 def test_parser_only_raises_clean_errors(text):
     try:
-        parse_prices(text)
+        parse_prices(text, TODAY)
     except CostError:
         return
     raise AssertionError("random text parsed")
@@ -479,12 +759,21 @@ def test_parser_only_raises_clean_errors(text):
 @settings(max_examples=200)
 @given(st.sampled_from(["price", "per", "minimum", "round_to"]), st.text(max_size=12))
 def test_number_values_never_escape_as_other_errors(key, value):
-    block = GOOD.split("[s3_get]")[1].split("[kms_key_month]")[0]
+    block = block_of("s3_get")
     old = [row for row in block.splitlines() if row.startswith(key + " =")][0]
-    text = GOOD.replace(
-        block, block.replace(old, f"{key} = {value!r}".replace("'", '"'))
-    )
+    changed = block.replace(old, f"{key} = {value!r}".replace("'", '"'))
     try:
-        parse_prices(text)
+        parse_prices(GOOD.replace(block, changed), TODAY)
+    except CostError:
+        pass
+
+
+@settings(max_examples=200)
+@given(st.binary(max_size=200))
+def test_random_bytes_in_a_file_never_escape(tmp_path_factory, data):
+    path = tmp_path_factory.mktemp("fuzz") / "p.toml"
+    path.write_bytes(data)
+    try:
+        load_prices(path, TODAY)
     except CostError:
         pass

@@ -1,14 +1,29 @@
+import re
+import stat
 import tomllib
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from datetime import date
-from decimal import ROUND_CEILING, Decimal, InvalidOperation, localcontext
+from decimal import (
+    ROUND_CEILING,
+    ROUND_HALF_UP,
+    Decimal,
+    localcontext,
+)
 from pathlib import Path
+from typing import Optional
+from urllib.parse import urlsplit
 
 LABEL = "Estimate from a dated price file and local usage. Not a bill."
 DEFAULT_PRICES_PATH = Path(__file__).resolve().parents[2] / "prices.toml"
+MAX_FILE_BYTES = 65536
+MAX_DIGITS = 30
 MAX_EXPONENT = 30
+ZERO_EXPONENT = 60
 PRECISION = 120
+SHOWN_PLACES = Decimal("0.0000000001")
+SHOWN_ROUNDING = ROUND_HALF_UP
 LINE_KEYS = (
     "price",
     "per",
@@ -21,7 +36,10 @@ LINE_KEYS = (
 )
 NUMBER_KEYS = ("price", "per", "minimum", "round_to")
 TEXT_KEYS = ("source", "region", "note")
-SOURCE_PREFIX = "https://aws.amazon.com/"
+NUMBER_TEXT = re.compile(r"[0-9]{1,40}(\.[0-9]{1,40})?")
+HIDDEN = ("Cc", "Cf", "Cs", "Co", "Zl", "Zp")
+SOURCE_HOST = "aws.amazon.com"
+SOURCE_RULE = "must be an https://aws.amazon.com/ page address"
 SHOWN = 80
 
 
@@ -41,8 +59,16 @@ def _check_decimal(name: str, value: object) -> Decimal:
         raise CostError(f"{name}: must be finite, got {_shown(value)}")
     if number < 0:
         raise CostError(f"{name}: must not be negative, got {_shown(value)}")
+    if len(number.as_tuple().digits) > MAX_DIGITS:
+        raise CostError(f"{name}: too many digits, got {_shown(value)}")
+    if number == 0:
+        if abs(int(number.as_tuple().exponent)) > ZERO_EXPONENT:
+            raise CostError(f"{name}: exponent out of range, got {_shown(value)}")
+        return number
     if number.adjusted() > MAX_EXPONENT:
         raise CostError(f"{name}: too large, got {_shown(value)}")
+    if number.adjusted() < -MAX_EXPONENT:
+        raise CostError(f"{name}: too small, got {_shown(value)}")
     return number
 
 
@@ -56,9 +82,32 @@ def _check_count(name: str, value: object) -> int:
 def _check_text(name: str, value: object) -> str:
     if not isinstance(value, str):
         raise CostError(f"{name}: expected text, got {_shown(value)}")
-    if not value.strip() or "\x00" in value:
-        raise CostError(f"{name}: must not be blank or contain NUL")
+    if not value.strip():
+        raise CostError(f"{name}: must not be blank")
+    for char in value:
+        if unicodedata.category(char) in HIDDEN:
+            raise CostError(f"{name}: must not contain control or hidden characters")
     return value
+
+
+def _check_source(value: str) -> None:
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        raise CostError(f"source: {SOURCE_RULE}") from None
+    segments = parts.path.split("/")
+    bad = (
+        parts.scheme != "https"
+        or parts.netloc != SOURCE_HOST
+        or parts.query != ""
+        or parts.fragment != ""
+        or "%" in parts.path
+        or "\\" in value
+        or "." in segments
+        or ".." in segments
+    )
+    if bad:
+        raise CostError(f"source: {SOURCE_RULE}")
 
 
 @dataclass(frozen=True)
@@ -81,9 +130,8 @@ class PriceLine:
             raise CostError("round_to: must be above zero")
         for key in TEXT_KEYS:
             _check_text(key, getattr(self, key))
-        if not self.source.startswith(SOURCE_PREFIX):
-            raise CostError(f"source: must start with {SOURCE_PREFIX}")
-        if not isinstance(self.date_read, date):
+        _check_source(self.source)
+        if type(self.date_read) is not date:
             raise CostError(f"date_read: expected a date, got {_shown(self.date_read)}")
 
 
@@ -97,6 +145,14 @@ class Prices:
     s3_put: PriceLine
     s3_get: PriceLine
     kms_key_month: PriceLine
+
+    def __post_init__(self) -> None:
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if not isinstance(value, PriceLine):
+                raise CostError(
+                    f"{field.name}: expected a price line, got {_shown(value)}"
+                )
 
 
 @dataclass(frozen=True)
@@ -114,6 +170,11 @@ class RunUsage:
         _check_decimal("glue_dpu_seconds", self.glue_dpu_seconds)
         for key in ("lambda_requests", "sfn_transitions", "s3_puts", "s3_gets"):
             _check_count(key, getattr(self, key))
+        if not isinstance(self.athena_bytes, (list, tuple)):
+            raise CostError(
+                f"athena_bytes: expected a list of integers, got "
+                f"{_shown(self.athena_bytes)}"
+            )
         queries = tuple(self.athena_bytes)
         for size in queries:
             _check_count("athena_bytes", size)
@@ -136,7 +197,7 @@ class CostEstimate:
     label: str = LABEL
 
 
-def _parse_line(name: str, table: object) -> PriceLine:
+def _parse_line(name: str, table: object, today: date) -> PriceLine:
     if not isinstance(table, dict):
         raise CostError(f"{name}: expected a table, got {_shown(table)}")
     for key in LINE_KEYS:
@@ -148,10 +209,9 @@ def _parse_line(name: str, table: object) -> PriceLine:
     numbers = {}
     for key in NUMBER_KEYS:
         text = _check_text(f"{name}.{key}", table[key])
-        try:
-            numbers[key] = Decimal(text.strip())
-        except InvalidOperation:
-            raise CostError(f"{name}.{key}: not a number, got {_shown(text)}") from None
+        if not NUMBER_TEXT.fullmatch(text):
+            raise CostError(f"{name}.{key}: not a number, got {_shown(text)}")
+        numbers[key] = Decimal(text)
     raw_date = _check_text(f"{name}.date_read", table["date_read"])
     try:
         read_on = date.fromisoformat(raw_date)
@@ -159,6 +219,8 @@ def _parse_line(name: str, table: object) -> PriceLine:
         raise CostError(
             f"{name}.date_read: not a date, got {_shown(raw_date)}"
         ) from None
+    if read_on > today:
+        raise CostError(f"{name}.date_read: is in the future, got {_shown(raw_date)}")
     try:
         return PriceLine(
             source=table["source"],
@@ -171,7 +233,8 @@ def _parse_line(name: str, table: object) -> PriceLine:
         raise CostError(f"{name}.{error}") from None
 
 
-def parse_prices(text: str) -> Prices:
+def parse_prices(text: str, today: Optional[date] = None) -> Prices:
+    now = today if today is not None else date.today()
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -183,19 +246,28 @@ def parse_prices(text: str) -> Prices:
     for name in data:
         if name not in names:
             raise CostError(f"prices file: unknown table {_shown(name)}")
-    return Prices(**{name: _parse_line(name, data[name]) for name in names})
+    return Prices(**{name: _parse_line(name, data[name], now) for name in names})
 
 
-def load_prices(path: Path = DEFAULT_PRICES_PATH) -> Prices:
+def load_prices(
+    path: Path = DEFAULT_PRICES_PATH, today: Optional[date] = None
+) -> Prices:
     try:
-        text = Path(path).read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        raise CostError(f"prices file {path}: not valid UTF-8") from None
+        if not stat.S_ISREG(Path(path).stat().st_mode):
+            raise CostError(f"prices file {path}: not a regular file")
+        with open(path, "rb") as handle:
+            raw = handle.read(MAX_FILE_BYTES + 1)
     except OSError as error:
         raise CostError(
             f"prices file {path}: cannot read ({type(error).__name__})"
         ) from None
-    return parse_prices(text)
+    if len(raw) > MAX_FILE_BYTES:
+        raise CostError(f"prices file {path}: larger than {MAX_FILE_BYTES} bytes")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise CostError(f"prices file {path}: not valid UTF-8") from None
+    return parse_prices(text, today)
 
 
 def _round_up(value: Decimal, step: Decimal) -> Decimal:
@@ -207,6 +279,13 @@ def _item(name: str, quantity: Decimal, unit: str, line: PriceLine) -> CostItem:
 
 
 def estimate(usage: RunUsage, prices: Prices) -> CostEstimate:
+    try:
+        return _estimate(usage, prices)
+    except ArithmeticError as error:
+        raise CostError(f"estimate: {type(error).__name__}") from None
+
+
+def _estimate(usage: RunUsage, prices: Prices) -> CostEstimate:
     with localcontext() as context:
         context.prec = PRECISION
         glue = Decimal(usage.glue_dpu_seconds)
@@ -249,11 +328,20 @@ def estimate(usage: RunUsage, prices: Prices) -> CostEstimate:
     return CostEstimate(items, fixed, total)
 
 
+def _shown_amount(value: Decimal) -> str:
+    with localcontext() as context:
+        context.prec = PRECISION
+        return format(value.quantize(SHOWN_PLACES, rounding=SHOWN_ROUNDING), "f")
+
+
 def as_text(result: CostEstimate) -> str:
     rows = [result.label]
     for item in result.items:
-        rows.append(f"{item.name}: {item.quantity:f} {item.unit} = {item.cost:f} USD")
-    rows.append(f"run total: {result.run_total:f} USD")
+        amount = _shown_amount(item.cost)
+        rows.append(f"{item.name}: {item.quantity:f} {item.unit} = {amount} USD")
+    rows.append(f"run total: {_shown_amount(result.run_total)} USD")
     for item in result.fixed_monthly:
-        rows.append(f"fixed monthly {item.name}: {item.cost:f} USD per month")
+        rows.append(
+            f"fixed monthly {item.name}: {_shown_amount(item.cost)} USD per month"
+        )
     return "\n".join(rows)

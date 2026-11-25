@@ -90,7 +90,7 @@ Each item is a design decision for planned behavior, not built behavior.
 - `glue_job.py`: `def main(argv: Sequence[str]) -> int` (thin wrapper: S3 paths in, `transform` calls, exit code).
 - `handlers/on_landing.py`, `handlers/quality_gate.py`, `handlers/run_report.py`: each `def handler(event: Mapping[str, Any], context: object) -> dict[str, Any]`, with input and output shapes as `TypedDict`s; boto3 clients passed in through a small factory so tests inject moto clients.
 - `asl.py`: `def load_definition(path: Path, subs: Mapping[str, str]) -> dict[str, Any]`; `def validate(defn: Mapping[str, Any]) -> list[str]`; `def walk(defn: Mapping[str, Any], outcomes: Mapping[str, str]) -> list[str]` (returns the visited state names for a given set of task outcomes).
-- `cost.py` (built): frozen dataclasses `PriceLine` (price, per, minimum, round_to, source URL, region, date read, note), `Prices` (eight lines loaded from `prices.toml` by `load_prices`), `RunUsage(lambda_gb_seconds: Decimal, lambda_requests: int, sfn_transitions: int, glue_dpu_seconds: Decimal, athena_bytes: Sequence[int], s3_puts: int, s3_gets: int)`, `CostItem` and `CostEstimate`; `def estimate(usage: RunUsage, prices: Prices) -> CostEstimate` (itemized, `Decimal`, applies the per-query minimum bytes and the minimum billed Glue duration listed in `prices.toml`, with the KMS key in `fixed_monthly`). Bad files raise `CostError`.
+- `cost.py` (built): frozen dataclasses `PriceLine` (price, per, minimum, round_to, source URL, region, date read, note), `Prices` (eight lines loaded from `prices.toml` by `load_prices`), `RunUsage(lambda_gb_seconds: Decimal, lambda_requests: int, sfn_transitions: int, glue_dpu_seconds: Decimal, athena_bytes: Sequence[int], s3_puts: int, s3_gets: int)`, `CostItem` and `CostEstimate`; `def estimate(usage: RunUsage, prices: Prices) -> CostEstimate` (itemized, `Decimal`, applies the per-query minimum bytes and the minimum billed Glue duration listed in `prices.toml`, with the KMS key in `fixed_monthly`). Bad files and bad numbers raise `CostError`; display rounding and number limits are in docs/cost.md.
 
 ## Algorithm complexity
 
@@ -192,7 +192,7 @@ Limits that name a test or check describe planned work, not built work.
 - S3 to EventBridge delivery is not tested; handlers get sample event JSON.
 - Terraform mock providers return fake values; a passing plan does not prove apply works or that IAM allows every call at runtime. No IAM policy simulation is done.
 - Cost figures are estimates from a dated price file and local usage, not a bill. The prices marked "check source" in `prices.toml` were not confirmed on the page, and the Glue minimum assumes one DPU.
-- `cost.py` needs Python 3.11 or newer (`tomllib`), so it is not part of the Python 3.9 check.
+- `cost.py` needs Python 3.12 (the `requires-python` of the project), so it is not part of the Python 3.9 check. `DEFAULT_PRICES_PATH` works from a source checkout only.
 - The tests listed above run under Python 3.9 and 3.12 only. The Glue job itself, pyarrow on Python shell 3.9 and the zip in `--extra-py-files` are not run anywhere.
 - Lambda size and time limits are planned to be checked only against local batch sizes.
 

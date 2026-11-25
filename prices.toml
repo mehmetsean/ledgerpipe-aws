@@ -26,7 +26,7 @@ round_to = "1"
 source = "https://aws.amazon.com/step-functions/pricing/"
 region = "us-east-1"
 date_read = "2026-11-25"
-note = "check source"
+note = "not confirmed: check source"
 
 [glue_dpu_second]
 price = "0.44"
@@ -46,7 +46,7 @@ round_to = "1048576"
 source = "https://aws.amazon.com/athena/pricing/"
 region = "us-east-1"
 date_read = "2026-11-25"
-note = "10 MB minimum and rounding read on page; price per TB and byte size of a TB check source"
+note = "10 MB minimum and rounding read on page; price per TB and byte size of a TB not confirmed: check source"
 
 [s3_put]
 price = "0.005"
@@ -56,7 +56,7 @@ round_to = "1"
 source = "https://aws.amazon.com/s3/pricing/"
 region = "us-east-1"
 date_read = "2026-11-25"
-note = "check source"
+note = "not confirmed: check source"
 
 [s3_get]
 price = "0.0004"
@@ -76,4 +76,4 @@ round_to = "1"
 source = "https://aws.amazon.com/kms/pricing/"
 region = "us-east-1"
 date_read = "2026-11-25"
-note = "check source"
+note = "not confirmed: check source"
