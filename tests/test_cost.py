@@ -444,6 +444,7 @@ LINE_ERRORS = [
     ({"round_to": Decimal("1E-31")}, "round_to: too small, got Decimal('1E-31')"),
     ({"minimum": Decimal("1E+31")}, "minimum: too large, got Decimal('1E+31')"),
     ({"minimum": Decimal("NaN")}, "minimum: must be finite, got Decimal('NaN')"),
+    ({"price": Decimal("-0")}, "price: must not be negative, got Decimal('-0')"),
     ({"per": Decimal(0)}, "per: must be above zero"),
     ({"round_to": Decimal(0)}, "round_to: must be above zero"),
     ({"source": "http://aws.amazon.com/s3/pricing/"}, SOURCE_ERROR),
@@ -501,6 +502,8 @@ def test_prices_rejects_a_dict():
         "ftp://aws.amazon.com/s3/",
         "aws.amazon.com/s3/pricing/",
         "https://[aws.amazon.com/",
+        "https://aws.amazon.com/s3/pri cing/",
+        "https://aws.amazon.com/s3/pricing/ ",
     ],
 )
 def test_source_must_be_an_exact_aws_page_address(source):
@@ -777,3 +780,13 @@ def test_random_bytes_in_a_file_never_escape(tmp_path_factory, data):
         load_prices(path, TODAY)
     except CostError:
         pass
+
+
+@pytest.mark.parametrize("today", ["2026-11-25", 20261125, datetime(2026, 11, 25)])
+def test_bad_today_is_a_clean_error(today):
+    fails(GOOD, "today: expected a date, got", today=today)
+
+
+def test_negative_zero_usage_is_rejected():
+    with pytest.raises(CostError, match=re.escape("lambda_gb_seconds: must not")):
+        usage(lambda_gb_seconds=Decimal("-0"))

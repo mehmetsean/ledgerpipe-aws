@@ -57,7 +57,7 @@ def _check_decimal(name: str, value: object) -> Decimal:
     number = Decimal(value)
     if not number.is_finite():
         raise CostError(f"{name}: must be finite, got {_shown(value)}")
-    if number < 0:
+    if number < 0 or number.is_signed():
         raise CostError(f"{name}: must not be negative, got {_shown(value)}")
     if len(number.as_tuple().digits) > MAX_DIGITS:
         raise CostError(f"{name}: too many digits, got {_shown(value)}")
@@ -103,6 +103,7 @@ def _check_source(value: str) -> None:
         or parts.fragment != ""
         or "%" in parts.path
         or "\\" in value
+        or any(char.isspace() for char in value)
         or "." in segments
         or ".." in segments
     )
@@ -234,6 +235,8 @@ def _parse_line(name: str, table: object, today: date) -> PriceLine:
 
 
 def parse_prices(text: str, today: Optional[date] = None) -> Prices:
+    if today is not None and type(today) is not date:
+        raise CostError(f"today: expected a date, got {_shown(today)}")
     now = today if today is not None else date.today()
     try:
         data = tomllib.loads(text)
