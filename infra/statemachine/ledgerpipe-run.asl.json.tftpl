@@ -1,0 +1,388 @@
+{
+  "Comment": "ledgerpipe-run. Synthetic data. Decision support only.",
+  "StartAt": "QualityGate",
+  "States": {
+    "QualityGate": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${quality_gate_arn}",
+        "Payload": {
+          "batch_id.$": "$.batch_id",
+          "landing_bucket.$": "$.landing_bucket",
+          "report_bucket.$": "$.report_bucket"
+        }
+      },
+      "TimeoutSeconds": 300,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "ReportFailed"
+        }
+      ],
+      "Next": "QualityChoice",
+      "ResultSelector": {
+        "passed.$": "$.Payload.passed",
+        "counts.$": "$.Payload.counts"
+      },
+      "ResultPath": "$.quality"
+    },
+    "QualityChoice": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.quality.passed",
+          "BooleanEquals": true,
+          "Next": "CopyToBronze"
+        }
+      ],
+      "Default": "ReportRejected"
+    },
+    "ReportRejected": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${run_report_arn}",
+        "Payload": {
+          "batch_id.$": "$.batch_id",
+          "status": "rejected",
+          "report_bucket.$": "$.report_bucket",
+          "started_at.$": "$$.Execution.StartTime",
+          "finished_at.$": "$$.State.EnteredTime",
+          "counts.$": "$.quality.counts"
+        }
+      },
+      "TimeoutSeconds": 300,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "ReportFailed"
+        }
+      ],
+      "Next": "Rejected",
+      "ResultPath": "$.report",
+      "ResultSelector": {
+        "report_key.$": "$.Payload.report_key"
+      }
+    },
+    "Rejected": {
+      "Type": "Fail",
+      "Error": "BatchRejected",
+      "Cause": "An error-level quality check failed. The batch was copied to the rejected prefix."
+    },
+    "CopyToBronze": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${copy_to_bronze_arn}",
+        "Payload": {
+          "batch_id.$": "$.batch_id",
+          "landing_bucket.$": "$.landing_bucket",
+          "report_bucket.$": "$.report_bucket"
+        }
+      },
+      "TimeoutSeconds": 300,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "ReportFailed"
+        }
+      ],
+      "Next": "Transform",
+      "ResultSelector": {
+        "copied.$": "$.Payload"
+      },
+      "ResultPath": "$.bronze"
+    },
+    "Transform": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "${glue_job_name}",
+        "Arguments": {
+          "--batch_id.$": "$.batch_id",
+          "--landing_bucket.$": "$.landing_bucket",
+          "--report_bucket.$": "$.report_bucket"
+        }
+      },
+      "TimeoutSeconds": 3600,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Glue.ConcurrentRunsExceededException"
+          ],
+          "IntervalSeconds": 30,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "ReportFailed"
+        }
+      ],
+      "ResultPath": "$.transform",
+      "Next": "SwapSilver"
+    },
+    "SwapSilver": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${swap_silver_arn}",
+        "Payload": {
+          "batch_id.$": "$.batch_id",
+          "landing_bucket.$": "$.landing_bucket",
+          "report_bucket.$": "$.report_bucket"
+        }
+      },
+      "TimeoutSeconds": 300,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "ReportFailed"
+        }
+      ],
+      "Next": "GoldQueries",
+      "ResultSelector": {
+        "swapped.$": "$.Payload"
+      },
+      "ResultPath": "$.swap"
+    },
+    "GoldQueries": {
+      "Type": "Pass",
+      "Result": ${gold_queries},
+      "ResultPath": "$.gold_queries",
+      "Next": "CreateViews"
+    },
+    "CreateViews": {
+      "Type": "Map",
+      "ItemsPath": "$.gold_queries",
+      "MaxConcurrency": 1,
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "CreateView",
+        "States": {
+          "CreateView": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+            "Parameters": {
+              "QueryString.$": "$.sql",
+              "WorkGroup": "${athena_workgroup}"
+            },
+            "TimeoutSeconds": 300,
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Athena.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 5,
+                "MaxAttempts": 3,
+                "BackoffRate": 2.0
+              }
+            ],
+            "Catch": [
+              {
+                "ErrorEquals": [
+                  "States.ALL"
+                ],
+                "Next": "ViewFailed"
+              }
+            ],
+            "Next": "ViewCreated"
+          },
+          "ViewCreated": {
+            "Type": "Succeed"
+          },
+          "ViewFailed": {
+            "Type": "Fail",
+            "Error": "ViewFailed",
+            "Cause": "Athena did not create a gold view."
+          }
+        }
+      },
+      "ResultPath": "$.views",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.Timeout"
+          ],
+          "MaxAttempts": 1
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "ReportFailed"
+        }
+      ],
+      "Next": "ReportSucceeded"
+    },
+    "ReportSucceeded": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${run_report_arn}",
+        "Payload": {
+          "batch_id.$": "$.batch_id",
+          "status": "succeeded",
+          "report_bucket.$": "$.report_bucket",
+          "started_at.$": "$$.Execution.StartTime",
+          "finished_at.$": "$$.State.EnteredTime",
+          "counts.$": "$.quality.counts"
+        }
+      },
+      "TimeoutSeconds": 300,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.error",
+          "Next": "ReportFailed"
+        }
+      ],
+      "Next": "Succeeded",
+      "ResultPath": "$.report",
+      "ResultSelector": {
+        "report_key.$": "$.Payload.report_key"
+      }
+    },
+    "Succeeded": {
+      "Type": "Succeed"
+    },
+    "ReportFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${run_report_arn}",
+        "Payload": {
+          "batch_id.$": "$.batch_id",
+          "status": "failed",
+          "report_bucket.$": "$.report_bucket",
+          "started_at.$": "$$.Execution.StartTime",
+          "finished_at.$": "$$.State.EnteredTime",
+          "counts": null
+        }
+      },
+      "TimeoutSeconds": 300,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.report_error",
+          "Next": "RunFailed"
+        }
+      ],
+      "Next": "RunFailed",
+      "ResultPath": "$.report",
+      "ResultSelector": {
+        "report_key.$": "$.Payload.report_key"
+      }
+    },
+    "RunFailed": {
+      "Type": "Fail",
+      "Error": "RunFailed",
+      "Cause": "A task failed. The run report was written when possible."
+    }
+  }
+}
