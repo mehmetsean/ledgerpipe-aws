@@ -99,7 +99,7 @@ flowchart LR
   ReportFailed --> RP
 ```
 
-Layers: landing holds the CSV files as synthbiz wrote them, bronze is a copy of those files, silver is typed Parquet written by the Glue job, and gold is seven Athena views over silver. The handlers are `on_landing` (trigger), `quality_gate`, `copy_to_bronze`, `swap_silver` and `run_report`; `Transform` is the Glue job and `CreateViews` runs the files in `sql/gold` as Athena queries. A failure of a state ends in `ReportFailed` and then the `RunFailed` state, and a rejected batch ends in `ReportRejected` and then the `Rejected` state. The state names come from `infra/statemachine/ledgerpipe-run.asl.json.tftpl`; `tests/test_orchestration_doc.py` checks the state list in [orchestration.md](orchestration.md) against that file, and this diagram is not checked by a test.
+Layers: landing holds the CSV files as synthbiz wrote them, bronze is a copy of those files, silver is typed Parquet written by the Glue job, and gold is seven Athena views over silver. The handlers are `on_landing` (trigger), `quality_gate`, `copy_to_bronze`, `swap_silver` and `run_report`; `Transform` is the Glue job and `CreateViews` runs the files in `sql/gold` as Athena queries. A failure of a state ends in `ReportFailed` and then the `RunFailed` state, and a rejected batch ends in `ReportRejected` and then the `Rejected` state. The state names come from `infra/statemachine/ledgerpipe-run.asl.json.tftpl`; `tests/test_orchestration_doc.py` checks the state list in [orchestration.md](orchestration.md) against that file, and `tests/test_design_diagram.py` checks that this diagram draws every state of that file and every edge between states. Edges to the bucket and catalog nodes and the edge labels are not checked.
 
 ## Gold SQL
 
