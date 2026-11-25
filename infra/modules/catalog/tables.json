@@ -62,6 +62,10 @@
           "type": "string"
         },
         {
+          "name": "memo",
+          "type": "string"
+        },
+        {
           "name": "source_type",
           "type": "string"
         },

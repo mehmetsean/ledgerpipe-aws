@@ -39,7 +39,7 @@ run "ten_tables_per_layer_and_no_gold_tables" {
   }
 }
 
-run "bronze_journal_lines_leaves_out_memo" {
+run "bronze_journal_lines_keeps_memo_in_place" {
   command = plan
 
   module {
@@ -48,11 +48,12 @@ run "bronze_journal_lines_leaves_out_memo" {
 
   assert {
     condition = (
-      length(aws_glue_catalog_table.this["bronze/journal_lines"].storage_descriptor[0].columns) == 12
-      && !contains([for c in aws_glue_catalog_table.this["bronze/journal_lines"].storage_descriptor[0].columns : c.name], "memo")
+      length(aws_glue_catalog_table.this["bronze/journal_lines"].storage_descriptor[0].columns) == 13
+      && [for c in aws_glue_catalog_table.this["bronze/journal_lines"].storage_descriptor[0].columns : c.name][8] == "memo"
+      && [for c in aws_glue_catalog_table.this["bronze/journal_lines"].storage_descriptor[0].columns : c.name][9] == "source_type"
       && contains([for c in aws_glue_catalog_table.this["silver/journal_lines"].storage_descriptor[0].columns : c.name], "memo")
     )
-    error_message = "Bronze journal_lines has 12 columns without memo, and silver keeps memo."
+    error_message = "Bronze journal_lines has 13 columns and memo is the ninth, because the CSV SerDe reads by position."
   }
 }
 
@@ -92,8 +93,18 @@ run "table_locations_use_the_lake_bucket" {
     condition = (
       aws_glue_catalog_table.this["bronze/vendors"].storage_descriptor[0].location == "s3://example-ledgerpipe-lake/bronze/vendors/"
       && aws_glue_catalog_table.this["silver/vendors"].storage_descriptor[0].location == "s3://example-ledgerpipe-lake/silver/vendors/"
+      && aws_glue_catalog_table.this["bronze/journal_lines"].storage_descriptor[0].location == "s3://example-ledgerpipe-lake/bronze/journal_lines/"
+      && aws_glue_catalog_table.this["silver/journal_lines"].storage_descriptor[0].location == "s3://example-ledgerpipe-lake/silver/journal_lines/"
     )
     error_message = "Table locations must be s3://<lake>/<layer>/<table>/."
+  }
+
+  assert {
+    condition = alltrue([
+      for k, t in aws_glue_catalog_table.this :
+      t.storage_descriptor[0].location == "s3://example-ledgerpipe-lake/${k}/"
+    ])
+    error_message = "Every table location must be the lake bucket plus <layer>/<table>/."
   }
 }
 

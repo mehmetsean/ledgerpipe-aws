@@ -10,7 +10,6 @@ metastore_db/
 derby.log
 /out/
 .terraform/
-.terraform
 *.tfstate*
 .duckdb
 .venv39/

@@ -11,7 +11,6 @@ from ledgerpipe import schema
 ROOT = Path(__file__).resolve().parent.parent
 INFRA = ROOT / "infra"
 TABLES_JSON = INFRA / "modules/catalog/tables.json"
-GLUE_TYPES = {"string": "string", "integer": "bigint", "date": "date"}
 INFRA_SUFFIXES = {".tf", ".hcl", ".json", ".tftpl"}
 BANNED_WORDS_ENV = "LEDGERPIPE_BANNED_WORDS"
 
@@ -35,39 +34,59 @@ def infra_files() -> list[Path]:
     )
 
 
+def layout_differences(layout: dict) -> list[str]:
+    found = []
+    for layer in ("bronze", "silver"):
+        tables = {t["name"]: t for t in layout[layer]}
+        if sorted(tables) != sorted(schema.TABLES):
+            found.append(f"{layer}: table names differ")
+            continue
+        for name in schema.TABLES:
+            table = tables[name]
+            keys = [k["name"] for k in table["partition_keys"]]
+            got = [c["name"] for c in table["columns"]] + keys
+            expected = schema.columns(name)
+            if layer == "silver" and keys:
+                expected = [c for c in expected if c not in keys] + keys
+            if got != expected:
+                found.append(f"{layer}/{name}: columns differ")
+    return found
+
+
+def test_layout_matches_the_schema():
+    assert layout_differences(load_layout()) == []
+
+
+def test_drop_a_column_is_reported():
+    layout = load_layout()
+    layout["silver"][0]["columns"].pop()
+    assert layout_differences(layout) == ["silver/chart_of_accounts: columns differ"]
+
+
+def test_swapping_two_columns_is_reported():
+    layout = load_layout()
+    cols = layout["bronze"][0]["columns"]
+    cols[0], cols[1] = cols[1], cols[0]
+    assert layout_differences(layout) == ["bronze/chart_of_accounts: columns differ"]
+
+
+def test_dropping_a_table_is_reported():
+    layout = load_layout()
+    layout["bronze"].pop()
+    assert layout_differences(layout) == ["bronze: table names differ"]
+
+
 def test_both_layers_have_every_table():
     assert sorted(by_name("bronze")) == sorted(schema.TABLES)
     assert sorted(by_name("silver")) == sorted(schema.TABLES)
     assert len(schema.TABLES) == 10
 
 
-def test_bronze_columns_are_the_schema_columns_without_memo():
+def test_bronze_keeps_every_column_as_a_string():
     for name in schema.TABLES:
-        expected = [c for c in schema.columns(name) if c != "memo"]
-        got = [c["name"] for c in by_name("bronze")[name]["columns"]]
-        assert got == expected, name
-        assert all(c["type"] == "string" for c in by_name("bronze")[name]["columns"])
-
-
-def test_silver_columns_are_the_schema_columns_in_order():
-    for name in schema.TABLES:
-        table = by_name("silver")[name]
-        keys = [k["name"] for k in table["partition_keys"]]
-        got = [c["name"] for c in table["columns"]] + keys
-        expected = schema.columns(name)
-        if keys:
-            expected = [c for c in expected if c not in keys] + keys
-        assert got == expected, name
-
-
-def test_silver_types_map_from_the_schema_types():
-    for name, spec in schema.TABLES.items():
-        table = by_name("silver")[name]
-        types = {
-            c["name"]: c["type"] for c in table["columns"] + table["partition_keys"]
-        }
-        for col in spec.columns:
-            assert types[col.name] == GLUE_TYPES[col.type], (name, col.name)
+        cols = by_name("bronze")[name]["columns"]
+        assert [c["name"] for c in cols] == schema.columns(name), name
+        assert {c["type"] for c in cols} == {"string"}, name
 
 
 def test_only_silver_journal_lines_is_partitioned_by_period():
@@ -80,32 +99,82 @@ def test_only_silver_journal_lines_is_partitioned_by_period():
                 assert keys == [], (layer, name)
 
 
-def test_hand_derived_journal_lines_lists():
+JOURNAL_LINES = [
+    "line_id",
+    "je_id",
+    "line_no",
+    "posting_date",
+    "period",
+    "account_id",
+    "debit_cents",
+    "credit_cents",
+    "memo",
+    "source_type",
+    "source_id",
+    "created_by",
+    "approved_by",
+]
+
+
+def test_hand_written_journal_lines_lists():
     bronze = [c["name"] for c in by_name("bronze")["journal_lines"]["columns"]]
-    assert bronze == [
-        "line_id",
+    assert bronze == JOURNAL_LINES
+    silver = by_name("silver")["journal_lines"]
+    assert [c["name"] for c in silver["columns"]] == [
+        c for c in JOURNAL_LINES if c != "period"
+    ]
+    assert silver["partition_keys"] == [{"name": "period", "type": "string"}]
+
+
+def test_hand_written_ap_payments_list():
+    expected = [
+        "payment_id",
+        "vendor_id",
+        "invoice_id",
+        "payment_date",
+        "amount_cents",
+        "method",
         "je_id",
-        "line_no",
-        "posting_date",
-        "period",
-        "account_id",
-        "debit_cents",
-        "credit_cents",
-        "source_type",
-        "source_id",
         "created_by",
         "approved_by",
     ]
-    silver = by_name("silver")["journal_lines"]
-    assert [c["name"] for c in silver["columns"]][:5] == [
-        "line_id",
-        "je_id",
-        "line_no",
-        "posting_date",
-        "account_id",
-    ]
-    assert silver["partition_keys"] == [{"name": "period", "type": "string"}]
-    assert {"name": "debit_cents", "type": "bigint"} in silver["columns"]
+    for layer in ("bronze", "silver"):
+        got = [c["name"] for c in by_name(layer)["ap_payments"]["columns"]]
+        assert got == expected, layer
+
+
+def types_of(name: str) -> dict[str, str]:
+    table = by_name("silver")[name]
+    return {c["name"]: c["type"] for c in table["columns"] + table["partition_keys"]}
+
+
+def test_hand_written_silver_types_for_journal_lines():
+    assert types_of("journal_lines") == {
+        "line_id": "string",
+        "je_id": "string",
+        "line_no": "bigint",
+        "posting_date": "date",
+        "period": "string",
+        "account_id": "string",
+        "debit_cents": "bigint",
+        "credit_cents": "bigint",
+        "memo": "string",
+        "source_type": "string",
+        "source_id": "string",
+        "created_by": "string",
+        "approved_by": "string",
+    }
+
+
+def test_hand_written_silver_types_for_other_tables():
+    assert types_of("ap_payments")["payment_date"] == "date"
+    assert types_of("ap_payments")["amount_cents"] == "bigint"
+    assert types_of("ap_payments")["method"] == "string"
+    assert types_of("customers") == {
+        "customer_id": "string",
+        "customer_name": "string",
+        "terms_days": "bigint",
+    }
 
 
 def test_json_file_matches_the_generator():
@@ -119,14 +188,6 @@ def test_json_file_matches_the_generator():
         TABLES_JSON.read_text(encoding="utf-8")
         == json.dumps(module.build(), indent=2) + "\n"
     )
-
-
-def test_drift_is_detected():
-    drifted = load_layout()
-    drifted["silver"][0]["columns"].pop()
-    expected = [c.name for c in schema.TABLES["chart_of_accounts"].columns]
-    got = [c["name"] for c in drifted["silver"][0]["columns"]]
-    assert got != expected
 
 
 def test_infra_files_are_found():
@@ -157,7 +218,9 @@ def test_dash_finder_sees_long_dashes_and_not_hyphens():
 def banned_words() -> list[str]:
     path = os.environ.get(BANNED_WORDS_ENV)
     if not path or not Path(path).is_file():
-        pytest.skip(f"{BANNED_WORDS_ENV} is not set")
+        pytest.skip(
+            f"banned word check not run: {BANNED_WORDS_ENV} is not set or is not a file"
+        )
     lines = Path(path).read_text(encoding="utf-8").splitlines()
     return [w.strip().lower() for w in lines if w.strip()]
 

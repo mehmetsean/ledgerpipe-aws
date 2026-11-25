@@ -13,9 +13,7 @@ def build() -> dict[str, list[dict[str, object]]]:
     bronze = []
     silver = []
     for name, spec in TABLES.items():
-        bronze_cols = [
-            {"name": c.name, "type": "string"} for c in spec.columns if c.name != "memo"
-        ]
+        bronze_cols = [{"name": c.name, "type": "string"} for c in spec.columns]
         keys = SILVER_PARTITIONS.get(name, [])
         silver_cols = [
             {"name": c.name, "type": GLUE_TYPES[c.type]}
@@ -37,7 +35,10 @@ def build() -> dict[str, list[dict[str, object]]]:
 def main() -> int:
     text = json.dumps(build(), indent=2) + "\n"
     if "--check" in sys.argv:
-        return 0 if OUT.read_text(encoding="utf-8") == text else 1
+        if OUT.read_text(encoding="utf-8") == text:
+            return 0
+        print("tables.json is out of date: run scripts/gen_catalog_tables.py")
+        return 1
     OUT.write_text(text, encoding="utf-8")
     return 0
 

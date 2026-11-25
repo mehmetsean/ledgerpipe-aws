@@ -166,6 +166,7 @@ run "tls_statement_denies_plain_http" {
     error_message = "The TLS statement must deny every principal when aws:SecureTransport is false."
   }
 }
+
 run "wildcard_actions_only_in_deny" {
   command = plan
 
@@ -212,7 +213,7 @@ run "logs_bucket_accepts_only_log_delivery" {
   assert {
     condition = alltrue([
       for b in ["landing", "lake", "athena-results"] :
-      length(data.aws_iam_policy_document.bucket[b].statement) == 1
+      alltrue([for s in data.aws_iam_policy_document.bucket[b].statement : s.effect == "Deny"])
     ])
     error_message = "Only access-logs has an allow statement."
   }
@@ -220,6 +221,52 @@ run "logs_bucket_accepts_only_log_delivery" {
   assert {
     condition     = length(aws_s3_bucket_logging.this) == 3 && !contains(keys(aws_s3_bucket_logging.this), "access-logs")
     error_message = "landing, lake and athena-results log to access-logs, and access-logs does not log to itself."
+  }
+}
+
+run "tls_version_at_least_1_2" {
+  command = plan
+
+  module {
+    source = "./modules/storage"
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for b in keys(aws_s3_bucket.this) : [
+        for s in data.aws_iam_policy_document.bucket[b].statement :
+        s.effect == "Deny"
+        && one(s.condition).test == "NumericLessThan"
+        && one(s.condition).variable == "s3:TlsVersion"
+        && contains(one(s.condition).values, "1.2")
+        if s.sid == "DenyOldTlsVersions"
+      ]
+    ]))
+    error_message = "The TLS version statement must deny when s3:TlsVersion is below 1.2."
+  }
+
+  assert {
+    condition = alltrue([
+      for b in keys(aws_s3_bucket.this) :
+      length([for s in data.aws_iam_policy_document.bucket[b].statement : s if s.sid == "DenyOldTlsVersions"]) == 1
+    ])
+    error_message = "Every bucket policy needs exactly one DenyOldTlsVersions statement."
+  }
+}
+
+run "bucket_owner_enforced" {
+  command = plan
+
+  module {
+    source = "./modules/storage"
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_ownership_controls.this) == 4
+      && alltrue([for o in values(aws_s3_bucket_ownership_controls.this) : one(o.rule).object_ownership == "BucketOwnerEnforced"])
+    )
+    error_message = "Every bucket must use BucketOwnerEnforced, so ACLs are off."
   }
 }
 
@@ -258,11 +305,53 @@ run "lifecycle_never_expires_a_batch_prefix_by_age" {
   }
 
   assert {
-    condition = anytrue([
-      for r in aws_s3_bucket_lifecycle_configuration.this["lake"].rule :
-      length(r.expiration) == 1 && one(r.expiration).days == 7 && length(one(r.filter).tag) == 1
+    condition = alltrue([
+      for r in aws_s3_bucket_lifecycle_configuration.this["landing"].rule :
+      length(r.expiration) == 0
     ])
-    error_message = "The lake needs a 7 day rule for superseded=true objects."
+    error_message = "No landing rule may expire a current object."
+  }
+
+  assert {
+    condition     = length([for r in aws_s3_bucket_lifecycle_configuration.this["lake"].rule : r if length(r.expiration) > 0]) == 1
+    error_message = "The lake needs exactly one rule that expires current objects."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in aws_s3_bucket_lifecycle_configuration.this["lake"].rule :
+      length(r.expiration) == 0 || (
+        one(r.expiration).days == 7
+        && length(one(r.filter).tag) == 1
+        && one(one(r.filter).tag).key == "superseded"
+        && one(one(r.filter).tag).value == "true"
+      )
+    ])
+    error_message = "The lake rule that expires objects after 7 days must filter on the tag superseded=true."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in local.rules["lake"] :
+      r.expire_days == null || (r.prefix == null && r.tag)
+    ])
+    error_message = "The lake rule that expires objects must have no prefix and must use the tag filter."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in aws_s3_bucket_lifecycle_configuration.this["athena-results"].rule :
+      r.id == "abort-incomplete-uploads" || one(r.filter).prefix == "results/"
+    ])
+    error_message = "Every athena-results rule except the upload cleanup must be limited to results/."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in aws_s3_bucket_lifecycle_configuration.this["access-logs"].rule :
+      r.id == "abort-incomplete-uploads" || one(r.filter).prefix == "logs/"
+    ])
+    error_message = "Every access-logs rule except the upload cleanup must be limited to logs/."
   }
 
   assert {

@@ -48,7 +48,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/tf-cache" "$RUNNER_TEMP/tf-data"
           echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/tf-cache" >> "$GITHUB_ENV"
           echo "TF_DATA_DIR=$RUNNER_TEMP/tf-data" >> "$GITHUB_ENV"
-      - run: make tf-fmt tf-validate tf-test
+      - run: |
+          terraform version
+          v=$(terraform version -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["terraform_version"])')
+          if [ "$(printf '%s\n1.7.0\n' "$v" | sort -V | head -n 1)" != "1.7.0" ]; then
+            echo "terraform $v is too old: version 1.7 or newer is needed for mock providers" >&2
+            exit 1
+          fi
+      - run: make tf-fmt tf-validate tf-test tf-catalog-check
 
   ci:
     name: ci
