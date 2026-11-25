@@ -366,3 +366,30 @@ def test_generator_failure_is_reported(tmp_path, monkeypatch):
 
 def test_quoted_path_doubles_a_quote(tmp_path):
     assert flow._quoted(tmp_path / "it's") == "'" + str(tmp_path) + "/it''s'"
+
+
+def test_docs_name_the_demo_constants_and_targets():
+    spec = (ROOT / "docs" / "spec.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert f"`planting.plant` (seed {flow.PLANT_SEED}:" in spec
+    assert f"a small seed {flow.SEED} batch" in spec
+    assert flow.SIZE == "small"
+    targets = set(re.findall(r"`make ([a-z0-9-]+)", readme + spec))
+    assert {"demo", "demo-rejected"} <= targets
+    for target in targets:
+        assert f"\n{target}:" in makefile
+    for name in ("report.html", "report-rejected.html"):
+        assert f"--out demo/out/{name}" in makefile
+        assert f"`demo/out/{name}`" in readme
+    ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "demo/out/" in ignored
+
+
+def test_design_doc_names_the_run_report_limits():
+    from ledgerpipe.handlers import run_report
+
+    design = (ROOT / "docs" / "design.md").read_text(encoding="utf-8")
+    assert f"at most {run_report.MAX_CHECKS} items" in design
+    assert f"text of at most {run_report.MAX_TEXT} characters" in design
+    assert f"at most {run_report.MAX_SAMPLES} sample ids" in design
