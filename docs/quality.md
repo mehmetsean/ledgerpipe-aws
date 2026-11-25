@@ -15,6 +15,8 @@ The header check is not here. `landing.read_table` raises `LandingError` on a wr
 | `foreign_key_resolves` | error | tables with foreign keys | a row whose key is not in the parent table |
 | `integer_cents_parse` | error | tables with integer columns | a row with a cell that is not an integer |
 | `amount_not_negative` | error | `journal_lines`, `ap_invoices`, `ap_payments`, `ar_invoices`, `ar_receipts` | a row with a negative cell |
+| `date_parse` | error | tables with date columns | a row with a date cell that is not a real `YYYY-MM-DD` date, or an empty required date |
+| `line_one_sided` | error | `journal_lines` | a line whose `debit_cents` and `credit_cents` are both above zero |
 | `period_format` | error | `journal_lines` | a row whose `period` is not `YYYY-MM` |
 | `entry_balanced` | error | `journal_lines` | an entry whose debits differ from its credits |
 | `subledger_ties_to_entry` | error | `ap_invoices`, `ap_payments`, `ar_invoices`, `ar_receipts` | a row whose `amount_cents` differs from the sum of `debit_cents` of its entry |
@@ -24,9 +26,17 @@ The header check is not here. `landing.read_table` raises `LandingError` on a wr
 
 An integer cell has one to 18 digits with an optional minus sign. Anything else, including a longer number, an empty cell, a plus sign or a space, fails `integer_cents_parse` and counts as zero in the balance and tie sums, and `integer_cents_parse` blocks the batch anyway. A subledger row whose `je_id` is not in `journal_lines` fails `foreign_key_resolves` only, not the tie check.
 
+`date_parse` uses the same date rule as the transform (`schema.parse_date`). The required dates are `posting_date`, `invoice_date`, `due_date`, `payment_date` and `receipt_date`. An empty `bank_date`, `gl_date` or `month_end` passes this check (an empty `month_end` is part of a key and fails `primary_key_not_null`). A row counts once, however many of its dates are wrong.
+
+`line_one_sided` reads only cells that parse as integers. A line with zero on both sides passes.
+
+## Not checked
+
+The month of `posting_date` is not compared with `period`. synthbiz books accruals with a posting date in the month after their period, so a clean batch has such lines, and a check would reject it. `tests/test_quality.py` asserts 22 such lines for `--seed 42 --months 12 --size small` and that the batch is not blocked. To count them, generate a batch with `python -m synthbiz generate --seed 42 --months 12 --size small --format csv --out DIR` and run `awk -F, 'NR>1 && substr($4,1,7)!=$5' DIR/journal_lines.csv | wc -l`.
+
 ## Planted errors
 
-`planting.plant` plants unbalanced entries, orphan foreign keys, duplicate keys, bad periods and negative amounts. The checks find them as follows.
+`planting.plant` plants unbalanced entries (one cent more on a line whose `credit_cents` is zero), orphan foreign keys, duplicate keys, bad periods and negative amounts. The checks find them as follows.
 
 - `entry_balanced` fails once per unbalanced entry.
 - `foreign_key_resolves` on `journal_lines` fails once per orphan line.

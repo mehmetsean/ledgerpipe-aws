@@ -1,6 +1,7 @@
 import re
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 
 Rows = Sequence[Mapping[str, str]]
 PERIOD = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])")
@@ -29,3 +30,21 @@ def bad_periods(lines: Rows) -> list[str]:
 
 def negative_amounts(rows: Rows, key: str) -> list[str]:
     return sorted(r[key] for r in rows if int(r["amount_cents"]) < 0)
+
+
+def real_date(text: str) -> bool:
+    if len(text) != 10 or not text.isascii():
+        return False
+    try:
+        found = datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        return False
+    return found.date().isoformat() == text
+
+
+def two_sided_lines(lines: Rows) -> list[str]:
+    return sorted(
+        r["line_id"]
+        for r in lines
+        if int(r["debit_cents"]) > 0 and int(r["credit_cents"]) > 0
+    )

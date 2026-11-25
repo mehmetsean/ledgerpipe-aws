@@ -2,30 +2,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from datetime import date
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ledgerpipe.schema import TABLES, Column
+from ledgerpipe.schema import REQUIRED_DATES, TABLES, Column, parse_date
 
 LIMIT = 80
 INT_MIN = -(2**63)
 INT_MAX = 2**63 - 1
 INT_TEXT = re.compile(r"-?[0-9]{1,19}")
-DATE_TEXT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 PART_TEXT = re.compile(r"[A-Za-z0-9._-]{1,64}")
-REQUIRED = {
-    "debit_cents",
-    "credit_cents",
-    "amount_cents",
-    "posting_date",
-    "invoice_date",
-    "due_date",
-    "payment_date",
-    "receipt_date",
-}
+REQUIRED = REQUIRED_DATES | {"debit_cents", "credit_cents", "amount_cents"}
 ARROW_TYPES = {"string": pa.string(), "integer": pa.int64(), "date": pa.date32()}
 
 
@@ -62,12 +51,10 @@ def _cast_cell(table: str, col: Column, raw: object) -> object:
         if not INT_MIN <= number <= INT_MAX:
             raise TransformError(f"{where}: integer out of range {_short(raw)!r}")
         return number
-    if not DATE_TEXT.fullmatch(raw):
+    day = parse_date(raw)
+    if day is None:
         raise TransformError(f"{where}: bad date {_short(raw)!r}")
-    try:
-        return date.fromisoformat(raw)
-    except ValueError:
-        raise TransformError(f"{where}: bad date {_short(raw)!r}") from None
+    return day
 
 
 def cast_row(table: str, row: Mapping[str, str]) -> dict[str, object]:

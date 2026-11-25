@@ -313,9 +313,7 @@ class Run:
         self.quality: dict[str, Any] | None = None
         self.con: duckdb.DuckDBPyConnection | None = None
         self.calls: dict[str, int] = {}
-        self.usage = cost.RunUsage(
-            Decimal(0), 0, 0, Decimal(0), GLUE_DPU, [], 0, 0
-        )
+        self.usage = cost.RunUsage(Decimal(0), 0, 0, Decimal(0), GLUE_DPU, [], 0, 0)
         self.tasks: dict[str, Callable[[], None]] = {
             "QualityGate": self.quality_gate,
             "CopyToBronze": self.copy_to_bronze,

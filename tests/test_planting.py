@@ -227,3 +227,32 @@ def test_missing_amount_column():
         PlantingError, match=re.escape("ap_invoices: bad amount_cents in a source row")
     ):
         plant(tables, 1)
+
+
+def test_unbalance_never_makes_a_line_two_sided():
+    tables = tiny()
+    tables["journal_lines"].reverse()
+    out, planted = plant(tables, 1, Counts(1, 0, 0, 0, 0))
+    assert planted.unbalanced == ("JE-1",)
+    amounts = [(r["debit_cents"], r["credit_cents"]) for r in out["journal_lines"]]
+    assert amounts == [("0", "3"), ("4", "0"), ("0", "5"), ("5", "0")]
+
+
+def test_entry_without_a_zero_credit_line_is_not_a_candidate():
+    tables = tiny()
+    for row in tables["journal_lines"]:
+        row["credit_cents"] = "1"
+    with pytest.raises(
+        PlantingError, match=re.escape("unbalanced: need 1, only 0 candidates")
+    ):
+        plant(tables, 1, Counts(1, 0, 0, 0, 0))
+
+
+def test_bad_credit_text():
+    tables = tiny()
+    tables["journal_lines"][0]["credit_cents"] = "x"
+    with pytest.raises(
+        PlantingError,
+        match=re.escape("journal_lines: bad credit_cents in a source row"),
+    ):
+        plant(tables, 1)
