@@ -70,7 +70,7 @@ jobs:
           echo "$RUNNER_TEMP/checkov-venv/bin" >> "$GITHUB_PATH"
           echo "TFLINT_PLUGIN_DIR=$RUNNER_TEMP/tflint-plugins" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/tflint-plugins"
-      - run: make tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins
+      - run: make tf-fmt tf-validate tf-test tf-guard-check tf-catalog-check tflint checkov pins
         env:
           GITHUB_TOKEN: ${{ github.token }}
 

@@ -81,4 +81,4 @@ demo:
 demo-rejected:
 	. .venv/bin/activate && python demo/run_local.py --rejected --out demo/out/report-rejected.html
 
-all: lint types test glue39 tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins bench-quick reproduce demo demo-rejected
+all: lint types test glue39 tf-fmt tf-validate tf-test tf-guard-check tf-catalog-check tflint checkov pins bench-quick reproduce demo demo-rejected

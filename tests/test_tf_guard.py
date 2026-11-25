@@ -369,4 +369,3 @@ def test_broken_pipe_to_the_gate_is_not_a_traceback(run: Run) -> None:
     assert done.returncode == 1
     assert done.stderr == ""
     assert not run.args_file.exists()
-

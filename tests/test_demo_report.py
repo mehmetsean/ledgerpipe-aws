@@ -300,3 +300,13 @@ def test_a_hostile_value_is_shown_as_text():
     assert count(page, "img") == 0
     assert page.tags == parse(report.render(blank(made))).tags
     assert bad in page.texts
+
+
+def test_phone_breakpoint_narrows_padding_and_stacks_facts():
+    pattern = r"@media \(max-width: (\d+)rem\) \{\n(.*?)\n\}\n"
+    match = re.search(pattern, report.STYLE, re.S)
+    assert match is not None
+    assert match.group(1) == "30"
+    rules = match.group(2)
+    assert "padding: var(--space-3)" in rules
+    assert "grid-template-columns: minmax(0, 1fr)" in rules

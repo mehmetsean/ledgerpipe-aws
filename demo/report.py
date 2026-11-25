@@ -178,6 +178,12 @@ summary {
   align-items: center;
 }
 code { font-family: var(--font-mono); font-size: var(--text-sm); }
+@media (max-width: 30rem) {
+  main, header > div, footer > div { padding: var(--space-3); }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  .card { padding: var(--space-3); }
+  h1 { font-size: var(--text-lg); }
+}
 """
 
 
