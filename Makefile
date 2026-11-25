@@ -50,9 +50,12 @@ tf-test: tf-init
 tf-catalog-check:
 	PYTHONPATH=src python3 scripts/gen_catalog_tables.py --check
 
+TFLINT_CONFIG = $(CURDIR)/.tflint.hcl
+
 tflint:
-	tflint --init
-	tflint --recursive
+	tflint --init --config $(TFLINT_CONFIG)
+	tflint --chdir infra --recursive --config $(TFLINT_CONFIG)
+	! tflint --chdir tests/tflint_fixture --config $(TFLINT_CONFIG) --only aws_instance_invalid_type
 
 checkov:
 	checkov --config-file .checkov.yaml

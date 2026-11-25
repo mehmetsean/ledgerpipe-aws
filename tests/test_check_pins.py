@@ -143,3 +143,80 @@ def test_main_passes_when_all_match(monkeypatch: pytest.MonkeyPatch) -> None:
     pins = module.read_pins((ROOT / "tools.pins").read_text(encoding="utf-8"))
     monkeypatch.setattr(module, "installed_versions", lambda: dict(pins))
     assert module.main() == 0
+
+
+def test_partial_version_is_not_accepted() -> None:
+    assert load().compare({"a": "0.66"}, {"a": "0.66.9"}) == [
+        "a: pinned 0.66, installed 0.66.9"
+    ]
+
+
+def test_read_pins_trims_spaces_and_crlf() -> None:
+    assert load().read_pins("  a=1.0.0\r\nb=2.0.0  \r\n") == {
+        "a": "1.0.0",
+        "b": "2.0.0",
+    }
+
+
+def test_installed_versions_asks_for_the_right_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = load()
+    seen: list[list[str]] = []
+    outputs = {
+        "terraform": '{"terraform_version": "1.15.2"}',
+        "tflint": "TFLint version 0.66.0\n",
+        "checkov": "3.4.11\n",
+    }
+
+    def fake(command: list[str]) -> str:
+        seen.append(command)
+        return outputs[command[0]]
+
+    monkeypatch.setattr(module, "run", fake)
+    module.installed_versions()
+    assert seen == [
+        ["terraform", "version", "-json"],
+        ["tflint", "--version"],
+        ["checkov", "--version"],
+    ]
+    outputs["checkov"] = "garbage"
+    assert module.installed_versions()["checkov"] == ""
+
+
+def test_run_raises_on_failed_command() -> None:
+    import subprocess
+
+    module = load()
+    assert module.run(["python3", "-c", "print('x')"]) == "x\n"
+    with pytest.raises(subprocess.CalledProcessError):
+        module.run(["python3", "-c", "raise SystemExit(3)"])
+
+
+def test_failed_tool_is_reported(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import subprocess
+
+    module = load()
+
+    def boom(command: list[str]) -> str:
+        raise subprocess.CalledProcessError(2, command)
+
+    monkeypatch.setattr(module, "run", boom)
+    assert module.installed_versions() == {}
+    assert "tool failed to run" in capsys.readouterr().err
+
+
+def test_tflint_config_keys() -> None:
+    config = (ROOT / ".tflint.hcl").read_text(encoding="utf-8")
+    assert 'call_module_type = "all"' in config
+    assert 'preset  = "recommended"' in config
+
+
+def test_makefile_passes_tflint_config_and_fixture_must_fail() -> None:
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "tflint --chdir infra --recursive --config $(TFLINT_CONFIG)" in makefile
+    assert "! tflint --chdir tests/tflint_fixture" in makefile
+    fixture = (ROOT / "tests" / "tflint_fixture" / "main.tf").read_text()
+    assert "t99.nope" in fixture

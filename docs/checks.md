@@ -8,7 +8,7 @@ Status: tflint and checkov run on `infra/`. Both pass on the files in this repo 
 
 - CI installs Terraform 1.15.2, the version in `tools.pins`.
 - Terraform, tflint and its bundled terraform ruleset, the tflint AWS ruleset and checkov are pinned.
-- tflint runs the `recommended` preset of the terraform ruleset and the AWS ruleset, over the root and every module (`call_module_type = "all"`). The AWS ruleset is installed with `tflint --init`. Deep checking against an account is off, so no credentials are used.
+- tflint runs the `recommended` preset of the terraform ruleset and the AWS ruleset, over `infra/` and every module under it (`call_module_type = "all"`). The AWS ruleset is installed with `tflint --init`. Deep checking against an account is off, so no credentials are used. The Makefile passes the config file explicitly, because tflint looks for `.tflint.hcl` in each directory it checks. `make tflint` also runs the AWS rule `aws_instance_invalid_type` on `tests/tflint_fixture`, which holds one bad instance type and must fail, so a run where the AWS ruleset did not load fails.
 - checkov runs with `--skip-download` (set in `.checkov.yaml`), so it makes no call to its vendor. It skips `infra/tests`, which holds `*.tftest.hcl` files that checkov cannot parse and that are not deployed.
 
 ## Skipped checkov checks
