@@ -9,6 +9,9 @@ This list names direct dev dependencies only. Packages they pull in keep their o
 - hypothesis: MPL-2.0 (dev dependency, used by the property tests)
 - moto: Apache-2.0 (dev dependency, fakes S3 in the checksum tests)
 - boto3: Apache-2.0 (dev dependency, the S3 client the checksum tests call; botocore comes with it under the same license)
+- pyarrow: Apache-2.0 (dev dependency, writes and reads the Parquet files in the transform tests)
+- duckdb: MIT (dev dependency, runs the gold view SQL in the tests; the name comes from the package classifier, not the license field)
+- sqlglot: MIT (dev dependency, parses the gold view SQL in the tests)
 
 The `glue39` dependency group (Python 3.9 check only) pins every package it installs. Check: run `make glue39`, then `.venv39/bin/python scripts/list_licenses.py glue39`, which prints the license expression, the license field and the license classifiers of each package.
 

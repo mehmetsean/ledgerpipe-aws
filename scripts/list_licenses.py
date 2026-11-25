@@ -17,6 +17,9 @@ NAMES = [
     "hypothesis",
     "moto",
     "boto3",
+    "pyarrow",
+    "duckdb",
+    "sqlglot",
 ]
 
 
