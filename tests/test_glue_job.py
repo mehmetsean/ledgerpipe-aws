@@ -1,0 +1,140 @@
+import io
+import runpy
+import sys
+from unittest import mock
+
+import pyarrow.parquet as pq
+import pytest
+from botocore.exceptions import ClientError
+from synthbiz.cli import main as generate
+
+from conftest import LAKE, LANDING
+from ledgerpipe.glue_job import main
+from ledgerpipe.schema import TABLES
+from ledgerpipe.steps import bronze_key, silver_prefix
+
+BATCH = "seed-1-small"
+
+
+@pytest.fixture(scope="module")
+def files(tmp_path_factory):
+    out = tmp_path_factory.mktemp("glue") / "batch"
+    args = ["generate", "--seed", "1", "--months", "2", "--size", "small"]
+    assert generate([*args, "--format", "csv", "--out", str(out)]) == 0
+    return {t: (out / f"{t}.csv").read_bytes() for t in TABLES}
+
+
+def argv(batch_id=BATCH, *extra):
+    return [
+        "--batch_id",
+        batch_id,
+        "--landing_bucket",
+        LANDING,
+        "--report_bucket",
+        LAKE,
+        *extra,
+    ]
+
+
+def put_bronze(aws, files, batch_id=BATCH, changes=None):
+    data = {**files, **(changes or {})}
+    for table, body in data.items():
+        key = bronze_key(table, batch_id)
+        aws.s3.put_object(Bucket=LAKE, Key=key, Body=body)
+
+
+def read_back(aws, key):
+    body = aws.s3.get_object(Bucket=LAKE, Key=key)["Body"].read()
+    return pq.read_table(io.BytesIO(body))
+
+
+def csv_rows(data):
+    return len(data.decode("utf-8").splitlines()) - 1
+
+
+def test_every_table_is_written_under_its_silver_prefix(aws, files):
+    put_bronze(aws, files)
+    assert main(argv()) == 0
+    for table in TABLES:
+        prefix = silver_prefix(table, BATCH)
+        found = aws.keys(LAKE, prefix)
+        assert found
+        assert all(key.endswith(".parquet") for key in found)
+        total = sum(read_back(aws, key).num_rows for key in found)
+        assert total == csv_rows(files[table])
+
+
+def test_journal_lines_are_split_by_period(aws, files):
+    put_bronze(aws, files)
+    main(argv())
+    prefix = silver_prefix("journal_lines", BATCH)
+    found = aws.keys(LAKE, prefix)
+    assert len(found) >= 2
+    for key in found:
+        folder = key[len(prefix) :].split("/")[0]
+        assert folder.startswith("period=")
+        assert "period" not in read_back(aws, key).column_names
+    plain = aws.keys(LAKE, silver_prefix("vendors", BATCH))
+    assert plain == [f"{silver_prefix('vendors', BATCH)}part-0.parquet"]
+
+
+def test_extra_job_arguments_are_ignored(aws, files):
+    put_bronze(aws, files)
+    assert main(argv(BATCH, "--JOB_NAME", "ledgerpipe-transform")) == 0
+
+
+def test_rerun_gives_the_same_keys(aws, files):
+    put_bronze(aws, files)
+    main(argv())
+    first = aws.keys(LAKE, "silver/")
+    assert main(argv()) == 0
+    assert aws.keys(LAKE, "silver/") == first
+
+
+def test_bad_table_uploads_nothing(aws, files, capsys):
+    put_bronze(aws, files, changes={"vendors": b"wrong,header\n1,2\n"})
+    assert main(argv()) == 1
+    assert aws.keys(LAKE, "silver/") == []
+    assert capsys.readouterr().err.startswith("transform failed: vendors line 1")
+
+
+def test_missing_bronze_file_fails(aws, files, capsys):
+    put_bronze(aws, files)
+    aws.s3.delete_object(
+        Bucket=LAKE, Key=f"bronze/customers/batch_id={BATCH}/customers.csv"
+    )
+    assert main(argv()) == 1
+    assert aws.keys(LAKE, "silver/") == []
+    assert capsys.readouterr().err == (
+        "transform failed: AWS call GetObject failed: NoSuchKey\n"
+    )
+
+
+def test_upload_error_fails(aws, files, capsys):
+    put_bronze(aws, files)
+    denied = ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject")
+    with mock.patch.object(aws.s3, "upload_file", side_effect=denied):
+        assert main(argv()) == 1
+    assert capsys.readouterr().err == (
+        "transform failed: AWS call PutObject failed: AccessDenied\n"
+    )
+
+
+def test_bad_batch_id_fails(aws, capsys):
+    assert main(argv("A/B")) == 1
+    assert capsys.readouterr().err == (
+        "transform failed: batch_id 'A/B' must match [a-z0-9-]{1,40}\n"
+    )
+
+
+def test_missing_argument_returns_two(aws, capsys):
+    assert main(["--batch_id", BATCH]) == 2
+    assert "--landing_bucket" in capsys.readouterr().err
+
+
+def test_script_entry_uses_the_exit_code(aws, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["glue_job.py", "--batch_id", BATCH])
+    monkeypatch.delitem(sys.modules, "ledgerpipe.glue_job")
+    with pytest.raises(SystemExit) as stop:
+        runpy.run_module("ledgerpipe.glue_job", run_name="__main__")
+    assert stop.value.code == 2

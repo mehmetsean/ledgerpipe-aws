@@ -1,6 +1,7 @@
 .PHONY: setup lint types test glue39 airflow-check tf-init tf-fmt tf-validate tf-test tf-catalog-check all
 
 GLUE39_TESTS = tests/test_landing.py tests/test_manifest.py tests/test_planting.py tests/test_checksum.py
+GLUE39_SOURCES = src/ledgerpipe/glue_job.py src/ledgerpipe/transform.py src/ledgerpipe/handlers/clients.py src/ledgerpipe/handlers/common.py
 
 setup:
 	uv venv --clear --python 3.12 .venv
@@ -22,6 +23,7 @@ glue39:
 	uv venv --clear --python 3.9 .venv39
 	uv pip install --python .venv39/bin/python --group glue39
 	PYTHONPATH=src .venv39/bin/python -m pytest -o addopts="" -q $(GLUE39_TESTS)
+	.venv39/bin/python -m py_compile $(GLUE39_SOURCES)
 
 AIRFLOW_VENV ?= .venv-airflow
 AIRFLOW_CONSTRAINTS = https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.12.txt
