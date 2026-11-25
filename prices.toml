@@ -1,0 +1,79 @@
+[lambda_gb_second]
+price = "0.0000166667"
+per = "1"
+minimum = "0"
+round_to = "1"
+source = "https://aws.amazon.com/lambda/pricing/"
+region = "us-east-1"
+date_read = "2026-11-25"
+note = "read on page"
+
+[lambda_request]
+price = "0.20"
+per = "1000000"
+minimum = "0"
+round_to = "1"
+source = "https://aws.amazon.com/lambda/pricing/"
+region = "us-east-1"
+date_read = "2026-11-25"
+note = "read on page"
+
+[sfn_transition]
+price = "0.025"
+per = "1000"
+minimum = "0"
+round_to = "1"
+source = "https://aws.amazon.com/step-functions/pricing/"
+region = "us-east-1"
+date_read = "2026-11-25"
+note = "not confirmed: check source"
+
+[glue_dpu_second]
+price = "0.44"
+per = "3600"
+minimum = "60"
+round_to = "1"
+source = "https://aws.amazon.com/glue/pricing/"
+region = "us-east-1"
+date_read = "2026-11-25"
+note = "price per DPU-hour and 1 minute minimum read on page; minimum assumes 1 DPU"
+
+[athena_scan]
+price = "5.00"
+per = "1000000000000"
+minimum = "10485760"
+round_to = "1048576"
+source = "https://aws.amazon.com/athena/pricing/"
+region = "us-east-1"
+date_read = "2026-11-25"
+note = "10 MB minimum and rounding read on page; price per TB and byte size of a TB not confirmed: check source"
+
+[s3_put]
+price = "0.005"
+per = "1000"
+minimum = "0"
+round_to = "1"
+source = "https://aws.amazon.com/s3/pricing/"
+region = "us-east-1"
+date_read = "2026-11-25"
+note = "not confirmed: check source"
+
+[s3_get]
+price = "0.0004"
+per = "1000"
+minimum = "0"
+round_to = "1"
+source = "https://aws.amazon.com/s3/pricing/"
+region = "us-east-1"
+date_read = "2026-11-25"
+note = "read on page"
+
+[kms_key_month]
+price = "1.00"
+per = "1"
+minimum = "0"
+round_to = "1"
+source = "https://aws.amazon.com/kms/pricing/"
+region = "us-east-1"
+date_read = "2026-11-25"
+note = "not confirmed: check source"

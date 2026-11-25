@@ -1,0 +1,36 @@
+# Cost estimate
+
+`ledgerpipe.cost.estimate` turns one run of usage numbers into an itemized estimate. It is an estimate from a dated price file and local usage. It is not a bill, and the usage numbers are not AWS measurements.
+
+Decision support only. Not tax or accounting advice. No guarantee that the figures match any AWS bill.
+
+## Price file
+
+`prices.toml` has one table per price. Each table has `price`, `per`, `minimum`, `round_to`, `source`, `region`, `date_read` and `note`. The cost of a quantity is `quantity * price / per`. Numbers are plain digit text with an optional fraction (no sign, no exponent, no padding), so no float is involved, and the math uses `Decimal`.
+
+The file is a record that nothing reruns. `source` is an AWS pricing page, `region` is the region the price is declared for, and `date_read` is the date the file was written, not a date a program checked the page. `note` says what was read on the page. A note with "not confirmed: check source" means the figure was written from memory and must be checked against the source before use. The region is declared, not confirmed, for every line.
+
+`load_prices` raises `CostError` for a missing, unreadable or oversize (above 65536 bytes) file, a path that is not a regular file, bad UTF-8, bad TOML, a missing or unknown table or key, a value of the wrong type, a number that is not plain digit text, a number with more than 30 digits or an exponent outside plus or minus 30, a zero `per` or `round_to`, a control or hidden character in any text, a source that is not an `https://aws.amazon.com/` page address (no credentials, port, query, fragment or dot segments), a bad date and a `date_read` after today. `DEFAULT_PRICES_PATH` is the `prices.toml` at the top of a source checkout. It does not work from an installed wheel, so pass a path there.
+
+## Rules in the estimate
+
+- Athena: each query is billed at least `minimum` bytes (10485760) and is rounded up to a multiple of `round_to` (1048576). A query that scans nothing still bills the minimum. There is no cap on the number of queries.
+- Glue: a run with DPU seconds above zero is billed at least `minimum` DPU seconds (60). The minimum assumes one DPU. A run with zero DPU seconds costs nothing.
+- Lambda, Step Functions and S3 are `quantity * price / per`.
+- The KMS key is a fixed monthly item. It is listed in `fixed_monthly` and is not part of `run_total`.
+
+## Precision and display
+
+The estimate keeps exact `Decimal` values. Math runs with 120 digits of precision. Every input number has at most 30 digits and an exponent within plus or minus 30, so a product of three inputs is exact. A division by `per` may round at the 120th digit. Any arithmetic error is raised as `CostError`.
+
+`as_text` shows each cost rounded to 10 decimal places, rounding half up (a tie goes away from zero). The run total is rounded from the exact total, not summed from rounded lines. Quantities are shown exactly.
+
+## Checks
+
+`tests/test_cost.py` has a hand-computed total and display text for one fixed usage, hand-written values for every price table, tests at one byte below, at and one byte above the Athena minimum, the largest accepted value, and hypothesis tests: cost never falls when usage grows, Athena cost is additive over queries, and zero other usage gives only the Athena cost with the KMS key apart. Run it with `pytest tests/test_cost.py`.
+
+## Limits
+
+- Only one region and one date are in the file. Free tiers, volume tiers and taxes are not modeled.
+- The Athena price per TB assumes a TB of 10^12 bytes. That is not confirmed on the page.
+- `cost.py` needs Python 3.12 (the `requires-python` of the project), so it is not part of the Python 3.9 check.
