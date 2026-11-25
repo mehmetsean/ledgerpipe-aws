@@ -16,3 +16,4 @@ derby.log
 venv/
 venv-*/
 .venv*/
+.build/

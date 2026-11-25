@@ -31,3 +31,15 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "log_retention_days" {
+  description = "Days to keep Lambda logs."
+  type        = number
+  default     = 14
+}
+
+variable "glue_extra_py_files" {
+  description = "More S3 URIs for the Glue job, such as a pyarrow wheel for Python 3.9."
+  type        = list(string)
+  default     = []
+}

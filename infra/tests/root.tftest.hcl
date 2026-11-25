@@ -1,3 +1,5 @@
+mock_provider "archive" {}
+
 mock_provider "aws" {
   mock_data "aws_iam_policy_document" {
     defaults = {
@@ -26,6 +28,51 @@ run "root_wires_the_modules" {
   assert {
     condition     = module.athena.workgroup_name == "ledgerpipe"
     error_message = "The athena module must be wired."
+  }
+}
+
+run "root_wires_compute_orchestration_and_iam" {
+  command = plan
+
+  override_data {
+    target          = module.iam.data.aws_caller_identity.current
+    override_during = plan
+    values          = { account_id = "111122223333" }
+  }
+
+  override_data {
+    target          = module.iam.data.aws_region.current
+    override_during = plan
+    values          = { region = "us-east-1" }
+  }
+
+  override_data {
+    target          = module.iam.data.aws_partition.current
+    override_during = plan
+    values          = { partition = "aws" }
+  }
+
+  assert {
+    condition = (
+      output.glue_job_name == "ledgerpipe-transform"
+      && output.rule_name == "ledgerpipe-manifest-created"
+      && jsonencode(output.function_names) == jsonencode({
+        copy_to_bronze = "ledgerpipe-copy_to_bronze"
+        on_landing     = "ledgerpipe-on_landing"
+        quality_gate   = "ledgerpipe-quality_gate"
+        run_report     = "ledgerpipe-run_report"
+        swap_silver    = "ledgerpipe-swap_silver"
+      })
+    )
+    error_message = "The root outputs must name the job, the rule and the five functions."
+  }
+
+  assert {
+    condition = (
+      module.iam.state_machine_arn == "arn:aws:states:us-east-1:111122223333:stateMachine:ledgerpipe-run"
+      && module.iam.function_arns["on_landing"] == "arn:aws:lambda:us-east-1:111122223333:function:ledgerpipe-on_landing"
+    )
+    error_message = "The iam module must build the state machine ARN from the machine name."
   }
 }
 
