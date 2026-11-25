@@ -41,6 +41,8 @@ jobs:
         with:
           persist-credentials: false
       - if: ${{ !github.event.repository.private }}
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - if: ${{ !github.event.repository.private }}
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.15.2
@@ -61,8 +63,8 @@ jobs:
           tflint_version: v0.66.0
           tflint_wrapper: false
       - run: |
-          python3 -m venv "$RUNNER_TEMP/checkov-venv"
-          "$RUNNER_TEMP/checkov-venv/bin/pip" install --quiet "checkov==3.4.11"
+          uv venv --clear --python 3.12 "$RUNNER_TEMP/checkov-venv"
+          uv pip install --quiet --python "$RUNNER_TEMP/checkov-venv/bin/python" "checkov==3.4.11"
           echo "$RUNNER_TEMP/checkov-venv/bin" >> "$GITHUB_PATH"
           echo "TFLINT_PLUGIN_DIR=$RUNNER_TEMP/tflint-plugins" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/tflint-plugins"
