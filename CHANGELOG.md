@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lambda handlers `on_landing`, `quality_gate` and `run_report` with a client factory, tested with moto S3 and Step Functions (never run on real AWS). moto is now pinned with the `stepfunctions` extra.
+- Cost checks: negative zero, whitespace in the source address and a non-date `today` argument give a `CostError`.
 - Cost estimate (`ledgerpipe.cost`) and the dated price file `prices.toml`, with a loader that reports bad files as `CostError`, and `docs/cost.md`.
 - Spec: aging bucket names, superseded tagging scope, CI text. Pinned the whole `glue39` group.
 - Python 3.9 check for the shared modules (`make glue39`), spec fixes for rollback, quarantine, gold views and checksums.
