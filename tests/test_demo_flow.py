@@ -56,13 +56,8 @@ def clean(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def accepted_work(tmp_path_factory):
-    return tmp_path_factory.mktemp("accepted")
-
-
-@pytest.fixture(scope="module")
-def accepted(accepted_work):
-    return flow.run_batch(False, accepted_work)
+def accepted(tmp_path_factory):
+    return flow.run_batch(False, tmp_path_factory.mktemp("accepted"))
 
 
 @pytest.fixture(scope="module")
@@ -165,7 +160,7 @@ def test_accepted_usage_counts_are_the_hand_counts(accepted, clean):
     outer = [state for state in PASS_PATH if "/" not in state]
     assert len(outer) == 9
     assert usage.sfn_transitions == len(outer) + 2 * len(GOLD_NAMES) == 23
-    assert len(usage.athena_bytes) == 7
+    assert usage.athena_bytes == ()
     assert usage.glue_dpu_seconds == Decimal(seconds["Transform"]) * Decimal("0.0625")
     assert usage.glue_dpu_seconds > 0
     assert usage.lambda_gb_seconds > 0
@@ -180,9 +175,7 @@ def test_accepted_usage_counts_are_the_hand_counts(accepted, clean):
     assert usage.s3_puts == 28 + 10 + 11
 
 
-def test_accepted_usage_amounts_come_from_seconds_and_file_sizes(
-    accepted, accepted_work
-):
+def test_accepted_usage_amounts_come_from_seconds(accepted):
     seconds = step_seconds(accepted)
     landing = Decimal(accepted.landing_seconds)
     assert landing > 0
@@ -193,11 +186,20 @@ def test_accepted_usage_amounts_come_from_seconds_and_file_sizes(
         + seconds["CopyToBronze"] * 256
         + seconds["SwapSilver"] * 256
     ) / Decimal(1024)
-    silver = [p for p in (accepted_work / "silver").rglob("*") if p.is_file()]
-    assert len(silver) >= len(TABLES)
-    total = sum(p.stat().st_size for p in silver)
-    assert total > 0
-    assert list(accepted.usage.athena_bytes) == [total] * len(GOLD_NAMES)
+
+
+def test_view_creation_is_ddl_and_is_not_billed(accepted):
+    lines = {line.name: line for line in accepted.report.cost_lines}
+    assert (lines["athena_bytes"].quantity, lines["athena_bytes"].cost) == (
+        "0",
+        "0.0000000000",
+    )
+    note = " ".join(accepted.report.usage_notes)
+    assert "CREATE VIEW is DDL" in note
+    url = "https://aws.amazon.com/athena/pricing/"
+    for text in (note, (ROOT / "docs" / "cost.md").read_text(encoding="utf-8")):
+        assert url in text
+        assert "read 2026-11-25" in text
 
 
 def test_rejected_usage_amounts_come_from_seconds(rejected):

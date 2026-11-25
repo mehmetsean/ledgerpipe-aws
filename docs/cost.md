@@ -15,6 +15,7 @@ The file is a record that nothing reruns. `source` is an AWS pricing page, `regi
 ## Rules in the estimate
 
 - Athena: each query is billed at least `minimum` bytes (10485760) and is rounded up to a multiple of `round_to` (1048576). A query that scans nothing still bills the minimum. There is no cap on the number of queries.
+- Athena DDL: the pricing page says there are no charges for Data Definition Language (DDL) statements (https://aws.amazon.com/athena/pricing/, read 2026-11-25). `CREATE VIEW` is such a statement, so the creation of the gold views adds nothing to `athena_bytes`. Queries that read the views later are billed and are not part of a run.
 - Glue: `minimum` is a duration in seconds (60). A run with DPU seconds above zero is billed at least `minimum` times `glue_capacity_dpu` DPU seconds, where `glue_capacity_dpu` is the capacity of the job in the usage (above zero). The Terraform job sets `max_capacity` 0.0625, so its smallest bill is 60 x 0.0625 = 3.75 DPU seconds, which is 3.75 x 0.44 / 3600 = 0.0004583333 USD. A run with zero DPU seconds costs nothing.
 - Lambda, Step Functions and S3 are `quantity * price / per`.
 - The KMS key is a fixed monthly item. It is listed in `fixed_monthly` and is not part of `run_total`.

@@ -52,7 +52,7 @@ files. Step Functions, Lambda, Glue and Athena do not run.
 The report is one HTML file with no script and no outside address. It shows the result, every
 quality check with its failed row count, the walked states with local timings, row counts per
 table, the first rows of each gold view, and a cost estimate from `prices.toml`. The usage
-behind the estimate is local (timings, file sizes and calls to moto S3), not measured on AWS.
+behind the estimate is local (timings and calls to moto S3), not measured on AWS.
 The second report shows the planted errors, the rejected path and the check counts. `make demo`
 fails when the run does not succeed, and `make demo-rejected` fails when the batch is not
 rejected. Details and limits are in the Demo section of [docs/spec.md](docs/spec.md).

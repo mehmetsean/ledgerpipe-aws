@@ -222,9 +222,8 @@ def read_json(aws: Aws, key: str) -> dict[str, Any]:
     return found
 
 
-def _download(aws: Aws, location: str, target: Path) -> int:
+def _download(aws: Aws, location: str, target: Path) -> None:
     prefix = location[len(f"s3://{LAKE}/") :]
-    total = 0
     pages = aws.reader.get_paginator("list_objects_v2").paginate(
         Bucket=LAKE, Prefix=prefix
     )
@@ -233,15 +232,13 @@ def _download(aws: Aws, location: str, target: Path) -> int:
             path = target / item["Key"][len(prefix) :]
             path.parent.mkdir(parents=True, exist_ok=True)
             aws.reader.download_file(LAKE, item["Key"], str(path))
-            total += item["Size"]
-    return total
 
 
 def _quoted(path: Path) -> str:
     return "'" + str(path).replace("'", "''") + "'"
 
 
-def open_gold(aws: Aws, work: Path) -> tuple[duckdb.DuckDBPyConnection, int]:
+def open_gold(aws: Aws, work: Path) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect(
         config={
             "autoload_known_extensions": False,
@@ -250,24 +247,23 @@ def open_gold(aws: Aws, work: Path) -> tuple[duckdb.DuckDBPyConnection, int]:
     )
     con.execute("CREATE SCHEMA ledger_silver")
     con.execute("CREATE SCHEMA ledger_gold")
-    total = 0
     for name in TABLES:
         folder = work / "silver" / name
         if name == PARTITIONED:
             for period, location in aws.catalog.partition_locations().items():
-                total += _download(aws, location, folder / f"period={period}")
+                _download(aws, location, folder / f"period={period}")
             files = _quoted(folder / "*" / "*.parquet")
             source = (
                 f"read_parquet({files}, hive_partitioning = true, "
                 "hive_types = {'period': 'VARCHAR'})"
             )
         else:
-            total += _download(aws, aws.catalog.location(name), folder)
+            _download(aws, aws.catalog.location(name), folder)
             source = f"read_parquet({_quoted(folder / '*.parquet')})"
         con.execute(f"CREATE VIEW ledger_silver.{name} AS SELECT * FROM {source}")
     for path in gold_files():
         con.execute(path.read_text(encoding="utf-8"))
-    return con, total
+    return con
 
 
 def _count(con: duckdb.DuckDBPyConnection, name: str) -> int:
@@ -316,7 +312,6 @@ class Run:
         self.landing_seconds = 0.0
         self.quality: dict[str, Any] | None = None
         self.con: duckdb.DuckDBPyConnection | None = None
-        self.silver_bytes = 0
         self.calls: dict[str, int] = {}
         self.usage = cost.RunUsage(
             Decimal(0), 0, 0, Decimal(0), GLUE_DPU, [], 0, 0
@@ -349,7 +344,7 @@ class Run:
         swap_silver.handler(self.event, None)
 
     def create_views(self) -> None:
-        self.con, self.silver_bytes = open_gold(self.aws, self.work)
+        self.con = open_gold(self.aws, self.work)
 
     def measure(self) -> cost.RunUsage:
         path = walk(self.defn, self.outcomes)
@@ -369,7 +364,7 @@ class Run:
             glue_dpu_seconds=Decimal(_seconds(self.seconds.get("Transform", 0.0)))
             * GLUE_DPU,
             glue_capacity_dpu=GLUE_DPU,
-            athena_bytes=[self.silver_bytes] * queries,
+            athena_bytes=[],
             s3_puts=sum(calls.values()) - gets,
             s3_gets=gets,
         )
@@ -482,8 +477,10 @@ USAGE_NOTES = (
     "Glue DPU-seconds: the local seconds of the transform times 0.0625 DPU. "
     "The estimate bills at least the minimum seconds in prices.toml times "
     "0.0625 DPU.",
-    "Athena bytes: no query ran in Athena. Each gold view is counted as one "
-    "query that reads every silver Parquet byte, which is an upper bound.",
+    "Athena bytes: zero. The run only creates views, CREATE VIEW is DDL, and "
+    "Athena does not charge for DDL statements "
+    "(https://aws.amazon.com/athena/pricing/, read 2026-11-25). Queries that "
+    "read the views later are not part of this run.",
     "S3 requests: the calls the handlers, the transform and the batch upload "
     "made to moto S3 before the report step. GetObject and HeadObject are the "
     "GET class, every other call is the PUT class.",
