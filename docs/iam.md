@@ -7,7 +7,7 @@ Rule: policies are built with `aws_iam_policy_document`, name their actions, and
 ## Key policy (`infra/modules/storage/kms.tf`)
 
 - Resource `*` in both statements. In a key policy, the resource element refers to the key the policy is attached to, and the key policy resource element names the key itself, so `*` is used (https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-overview.html).
-- Principal: the account root, with named actions only. This lets IAM policies in the account grant the named use actions to roles, and it keeps the account able to fix the key. The use actions are `Decrypt`, `Encrypt`, `GenerateDataKey`, `GenerateDataKeyWithoutPlaintext`, `ReEncryptFrom` and `ReEncryptTo`. No `kms:*` action is used. The account id comes from `aws_caller_identity`, so no account id is in the files.
+- Principal: the account root, with named actions only: the key administration actions in the first statement and the use actions in the second. This lets IAM policies in the account grant the named use actions to roles, and it keeps the account able to fix the key. The use actions are `Decrypt`, `Encrypt`, `GenerateDataKey`, `GenerateDataKeyWithoutPlaintext`, `ReEncryptFrom` and `ReEncryptTo`. No `kms:*` action is used. The account id comes from `aws_caller_identity`, so no account id is in the files.
 
 ## Bucket policies (`infra/modules/storage/main.tf`)
 

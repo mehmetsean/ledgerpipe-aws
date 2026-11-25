@@ -32,16 +32,24 @@ def run(command: list[str]) -> str:
     return done.stdout
 
 
-def installed_versions() -> dict[str, str]:
-    terraform = json.loads(run(["terraform", "version", "-json"]))
-    tflint = run(["tflint", "--version"])
-    ruleset = re.search(r"ruleset\.terraform \((\d+\.\d+\.\d+)", tflint)
+def parse_tflint(text: str) -> dict[str, str]:
+    ruleset = re.search(r"ruleset\.terraform \((\d+\.\d+\.\d+)", text)
     return {
-        "terraform": terraform["terraform_version"],
-        "tflint": first_version(tflint),
+        "tflint": first_version(text),
         "tflint-ruleset-terraform": ruleset.group(1) if ruleset else "",
-        "checkov": first_version(run(["checkov", "--version"])),
     }
+
+
+def installed_versions() -> dict[str, str]:
+    found: dict[str, str] = {}
+    try:
+        terraform = json.loads(run(["terraform", "version", "-json"]))
+        found["terraform"] = terraform["terraform_version"]
+        found.update(parse_tflint(run(["tflint", "--version"])))
+        found["checkov"] = first_version(run(["checkov", "--version"]))
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"tool failed to run: {error}", file=sys.stderr)
+    return found
 
 
 def tflint_aws_version(text: str) -> str:
@@ -53,9 +61,7 @@ def tflint_aws_version(text: str) -> str:
 def compare(pins: dict[str, str], found: dict[str, str]) -> list[str]:
     problems = []
     for name, want in pins.items():
-        have = found.get(name)
-        if have is None:
-            continue
+        have = found.get(name, "missing")
         if have != want:
             problems.append(f"{name}: pinned {want}, installed {have}")
     return problems

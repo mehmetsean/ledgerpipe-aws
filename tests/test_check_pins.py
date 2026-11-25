@@ -39,6 +39,48 @@ def test_compare_reports_only_mismatches() -> None:
     assert problems == ["b: pinned 2.0.0, installed 2.0.1"]
 
 
+def test_missing_installed_tool_is_a_mismatch() -> None:
+    assert load().compare({"a": "1.0.0"}, {}) == ["a: pinned 1.0.0, installed missing"]
+
+
+def test_parse_tflint_real_output() -> None:
+    text = "TFLint version 0.66.0\n+ ruleset.terraform (0.17.0-bundled)\n"
+    assert load().parse_tflint(text) == {
+        "tflint": "0.66.0",
+        "tflint-ruleset-terraform": "0.17.0",
+    }
+    assert load().parse_tflint("garbage")["tflint-ruleset-terraform"] == ""
+
+
+def test_installed_versions_with_fake_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = load()
+    outputs = {
+        "terraform": '{"terraform_version": "1.15.2"}',
+        "tflint": "TFLint version 0.66.0\n+ ruleset.terraform (0.17.0-bundled)\n",
+        "checkov": "3.4.11\n",
+    }
+    monkeypatch.setattr(module, "run", lambda command: outputs[command[0]])
+    assert module.installed_versions() == {
+        "terraform": "1.15.2",
+        "tflint": "0.66.0",
+        "tflint-ruleset-terraform": "0.17.0",
+        "checkov": "3.4.11",
+    }
+
+
+def test_installed_versions_missing_tool(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = load()
+
+    def boom(command: list[str]) -> str:
+        raise FileNotFoundError(command[0])
+
+    monkeypatch.setattr(module, "run", boom)
+    assert module.installed_versions() == {}
+    assert "tool failed to run" in capsys.readouterr().err
+
+
 def test_empty_installed_version_is_a_mismatch() -> None:
     assert load().compare({"a": "1.0.0"}, {"a": ""}) == ["a: pinned 1.0.0, installed "]
 
@@ -87,7 +129,10 @@ def test_main_reports_mismatch(
     wrong = {name: "0.0.1" for name in pins}
     monkeypatch.setattr(module, "installed_versions", lambda: wrong)
     assert module.main() == 1
-    assert "tflint: pinned" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    for name in ("terraform", "tflint", "tflint-ruleset-terraform", "checkov"):
+        assert f"{name}: pinned" in err
+    assert "tflint-ruleset-aws" not in err
 
 
 def test_main_passes_when_all_match(monkeypatch: pytest.MonkeyPatch) -> None:
