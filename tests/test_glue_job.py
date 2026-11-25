@@ -149,6 +149,29 @@ def test_report_bucket_check_fails_closed(aws, monkeypatch, capsys):
     )
 
 
+def test_lake_bucket_job_argument_stands_in_for_the_variable(aws, files, monkeypatch):
+    put_bronze(aws, files)
+    monkeypatch.delenv("LAKE_BUCKET")
+    assert main(argv(BATCH, "--LAKE_BUCKET", LAKE)) == 0
+    assert aws.keys(LAKE, "silver/") != []
+
+
+def test_wrong_lake_bucket_argument_fails(aws, files, monkeypatch, capsys):
+    put_bronze(aws, files)
+    monkeypatch.delenv("LAKE_BUCKET")
+    assert main(argv(BATCH, "--LAKE_BUCKET", "other-bucket")) == 1
+    assert aws.keys(LAKE, "silver/") == []
+    assert capsys.readouterr().err == (
+        f"transform failed: report_bucket {LAKE!r} is not the lake bucket\n"
+    )
+
+
+def test_variable_wins_over_the_job_argument(aws, files, capsys):
+    put_bronze(aws, files)
+    assert main(argv(BATCH, "--LAKE_BUCKET", "other-bucket")) == 0
+    assert capsys.readouterr().err == ""
+
+
 def test_long_error_location_is_cut(aws, files, capsys):
     put_bronze(aws, files)
     long = TransformError("x" * 300 + ": detail")
