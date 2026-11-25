@@ -31,6 +31,7 @@ jobs:
       - run: mypy --strict src
       - run: pytest
       - run: make glue39
+      - run: make bench-quick reproduce
 
   terraform:
     name: terraform
