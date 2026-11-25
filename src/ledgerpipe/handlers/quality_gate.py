@@ -12,6 +12,7 @@ from ledgerpipe.handlers.common import (
     aws_failure,
     check_batch_id,
     check_bucket,
+    list_keys,
     put_json,
     text_field,
 )
@@ -35,15 +36,6 @@ class QualityResult(TypedDict):
     report_key: str
     rejected_prefix: str
     error: str
-
-
-def _keys(s3: Any, bucket: str, prefix: str) -> list[str]:
-    keys: list[str] = []
-    pages = s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
-    for page in pages:
-        for item in page.get("Contents", []):
-            keys.append(item["Key"])
-    return keys
 
 
 def _rows(s3: Any, bucket: str, key: str, table: str) -> Iterator[dict[str, str]]:
@@ -84,7 +76,7 @@ def _reject(s3: Any, bucket: str, batch_id: str, prefix: str, keys: list[str]) -
             Key=target + key[len(prefix) :],
             CopySource={"Bucket": bucket, "Key": key},
         )
-    for old in _keys(s3, bucket, target):
+    for old in list_keys(s3, bucket, target):
         if old not in wanted:
             s3.delete_object(Bucket=bucket, Key=old)
     return target
@@ -117,7 +109,7 @@ def _run(event: Mapping[str, Any]) -> QualityResult:
     bucket = want["landing_bucket"]
     s3 = get_client("s3")
     prefix = f"batches/{batch_id}/"
-    keys = _keys(s3, bucket, prefix)
+    keys = list_keys(s3, bucket, prefix)
     results: list[CheckResult] = []
     error = ""
     try:
