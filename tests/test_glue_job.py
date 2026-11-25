@@ -275,6 +275,20 @@ def test_bad_batch_id_fails(aws, capsys):
     )
 
 
+def test_batch_id_with_a_trailing_newline_fails(aws, capsys):
+    assert main(argv("abc\n")) == 1
+    assert capsys.readouterr().err == (
+        "transform failed: batch_id 'abc\\n' must match [a-z0-9-]{1,40}\n"
+    )
+
+
+def test_long_bad_batch_id_is_cut_in_the_error(aws, capsys):
+    assert main(argv("A" * 100)) == 1
+    err = capsys.readouterr().err
+    assert repr("A" * 80) in err
+    assert "A" * 81 not in err
+
+
 def test_missing_argument_returns_two(aws, capsys):
     assert main(["--batch_id", BATCH]) == 2
     assert "--landing_bucket" in capsys.readouterr().err

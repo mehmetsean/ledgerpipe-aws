@@ -121,3 +121,17 @@ def test_provider_tags_every_resource_with_the_project() -> None:
     assert re.findall(r"^    tags\s+= (.+)$", body, re.M) == [
         'merge({ project = "ledgerpipe" }, var.tags)'
     ]
+
+
+def test_function_timeouts_are_below_the_state_timeout() -> None:
+    infra = ROOT / "infra"
+    compute = (infra / "modules" / "compute" / "main.tf").read_text(encoding="utf-8")
+    timeouts = [int(n) for n in re.findall(r"timeout = (\d+) \}", compute)]
+    assert len(timeouts) == 5
+    asl = (infra / "statemachine" / "ledgerpipe-run.asl.json.tftpl").read_text(
+        encoding="utf-8"
+    )
+    invoke = r'"arn:aws:states:::lambda:invoke".*?"TimeoutSeconds": (\d+)'
+    states = [int(n) for n in re.findall(invoke, asl, re.S)]
+    assert len(states) == 6
+    assert max(timeouts) < min(states)

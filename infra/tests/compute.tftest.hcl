@@ -162,7 +162,9 @@ run "glue_job_is_a_python_shell_with_the_lake_bucket" {
       aws_s3_object.script.bucket == "example-ledgerpipe-lake"
       && aws_s3_object.script.key == "code/glue_job.py"
       && aws_s3_object.code.key == "code/ledgerpipe.zip"
-      && aws_s3_object.code.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"
+      && aws_s3_object.code.kms_key_id == var.kms_key_arn
+      && aws_s3_object.script.kms_key_id == var.kms_key_arn
+      && aws_s3_object.script.kms_key_id == "arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"
     )
     error_message = "The script and the zip go to code/ in the lake bucket, encrypted with the key."
   }
@@ -188,6 +190,24 @@ run "uploads_change_when_the_files_change" {
   assert {
     condition     = endswith(aws_s3_object.script.source, "src/ledgerpipe/glue_job.py") && aws_s3_object.script.source_hash == filemd5(aws_s3_object.script.source)
     error_message = "The script upload is tied to the md5 of src/ledgerpipe/glue_job.py."
+  }
+}
+
+run "outputs_name_the_job_and_hash_the_zip" {
+  command = plan
+
+  module {
+    source = "./modules/compute"
+  }
+
+  assert {
+    condition     = output.glue_job_name == "ledgerpipe-transform" && output.glue_job_name == aws_glue_job.transform.name
+    error_message = "The output glue_job_name is the name of the Glue job."
+  }
+
+  assert {
+    condition     = output.code_hash == data.archive_file.code.output_base64sha256 && output.code_hash == "c29tZWhhc2g=" && output.code_hash != var.glue_job_name
+    error_message = "The output code_hash is the base64 SHA-256 of the archive."
   }
 }
 

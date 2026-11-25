@@ -74,6 +74,31 @@ run "rule_matches_only_manifest_objects_in_the_landing_bucket" {
   }
 }
 
+run "output_state_machine_arn_is_the_machine_not_the_rule" {
+  command = plan
+
+  module {
+    source = "./modules/orchestration"
+  }
+
+  override_resource {
+    target          = aws_sfn_state_machine.this
+    override_during = plan
+    values          = { arn = "arn:aws:states:us-east-1:111122223333:stateMachine:ledgerpipe-run" }
+  }
+
+  override_resource {
+    target          = aws_cloudwatch_event_rule.manifest
+    override_during = plan
+    values          = { arn = "arn:aws:events:us-east-1:111122223333:rule/ledgerpipe-manifest-created" }
+  }
+
+  assert {
+    condition     = output.state_machine_arn == "arn:aws:states:us-east-1:111122223333:stateMachine:ledgerpipe-run" && output.state_machine_arn == aws_sfn_state_machine.this.arn && output.state_machine_arn != aws_cloudwatch_event_rule.manifest.arn
+    error_message = "The output state_machine_arn is the ARN of the state machine."
+  }
+}
+
 run "state_machine_definition_parses_and_names_the_right_arns" {
   command = plan
 

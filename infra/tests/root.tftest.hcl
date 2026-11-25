@@ -86,7 +86,7 @@ run "root_defaults_and_key_output" {
   }
 
   assert {
-    condition     = var.region == "us-east-1" && var.log_retention_days == 14
+    condition     = var.region == "us-east-1" && var.log_retention_days == 14 && var.superseded_expiry_days == 7
     error_message = "The region defaults to us-east-1 and Lambda logs are kept 14 days."
   }
 
@@ -111,6 +111,52 @@ run "bucket_prefix_that_is_too_short_is_rejected" {
 
   variables {
     bucket_prefix = "ab"
+  }
+
+  expect_failures = [var.bucket_prefix]
+}
+
+run "bucket_prefix_of_32_characters_is_accepted" {
+  command = plan
+
+  variables {
+    bucket_prefix = "abcdefghijklmnopqrstuvwxyz012345"
+  }
+
+  assert {
+    condition     = length(var.bucket_prefix) == 32 && output.bucket_names["lake"] == "abcdefghijklmnopqrstuvwxyz012345-lake"
+    error_message = "A prefix of 32 characters is valid."
+  }
+}
+
+run "bucket_prefix_of_33_characters_is_rejected" {
+  command = plan
+
+  variables {
+    bucket_prefix = "abcdefghijklmnopqrstuvwxyz0123456"
+  }
+
+  expect_failures = [var.bucket_prefix]
+}
+
+run "bucket_prefix_of_4_characters_is_accepted" {
+  command = plan
+
+  variables {
+    bucket_prefix = "abcd"
+  }
+
+  assert {
+    condition     = output.bucket_names["lake"] == "abcd-lake"
+    error_message = "A prefix of 4 characters is valid."
+  }
+}
+
+run "bucket_prefix_of_3_characters_is_rejected" {
+  command = plan
+
+  variables {
+    bucket_prefix = "abc"
   }
 
   expect_failures = [var.bucket_prefix]
