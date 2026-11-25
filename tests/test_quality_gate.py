@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given, settings
 from synthbiz.cli import main
 
-from conftest import LAKE, LANDING
+from conftest import LAKE, LANDING, RULE, exact
 from event_strategies import JSON
 from ledgerpipe.handlers.common import HandlerError
 from ledgerpipe.handlers.quality_gate import handler
@@ -153,19 +153,19 @@ def test_rows_are_streamed(aws, files):
 @pytest.mark.parametrize(
     "bad, message",
     [
-        ({"batch_id": "Bad"}, "batch_id 'Bad' must match"),
+        ({"batch_id": "Bad"}, f"batch_id 'Bad' must match {RULE}"),
         ({"batch_id": None}, "batch_id is missing or not text"),
         ({"landing_bucket": ""}, "landing_bucket is missing or not text"),
         ({"report_bucket": 5}, "report_bucket is missing or not text"),
     ],
 )
 def test_bad_event_fields(aws, bad, message):
-    with pytest.raises(HandlerError, match=message.replace("(", r"\(")):
+    with pytest.raises(HandlerError, match=exact(message)):
         handler({**event(), **bad}, None)
 
 
 def test_event_must_be_an_object(aws):
-    with pytest.raises(HandlerError, match="event must be an object"):
+    with pytest.raises(HandlerError, match=exact("event must be an object")):
         handler([], None)
 
 

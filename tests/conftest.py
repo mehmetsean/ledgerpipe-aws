@@ -1,15 +1,17 @@
 import hashlib
 import json
+import re
 
-import boto3
 import pytest
-from moto import mock_aws
-
-from ledgerpipe.handlers import clients
 
 LANDING = "ledgerpipe-test-landing"
 LAKE = "ledgerpipe-test-lake"
+RULE = "[a-z0-9-]{1,40}"
 DEFINITION = json.dumps({"StartAt": "Done", "States": {"Done": {"Type": "Succeed"}}})
+
+
+def exact(text):
+    return "^" + re.escape(text) + "$"
 
 
 class Aws:
@@ -51,6 +53,11 @@ class Aws:
 
 @pytest.fixture
 def aws(monkeypatch):
+    import boto3
+    from moto import mock_aws
+
+    from ledgerpipe.handlers import clients
+
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")

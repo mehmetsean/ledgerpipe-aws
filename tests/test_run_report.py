@@ -3,12 +3,13 @@ import json
 import pytest
 from hypothesis import given, settings
 
-from conftest import LAKE
+from conftest import LAKE, RULE, exact
 from event_strategies import JSON
 from ledgerpipe.handlers.common import HandlerError
 from ledgerpipe.handlers.run_report import handler
 
 BATCH = "seed-1-small"
+STATUSES = "('succeeded', 'rejected', 'failed')"
 
 
 def event(**changes):
@@ -71,9 +72,15 @@ GOOD = {"checks": 1, "blocking": 0, "warnings": 0}
 @pytest.mark.parametrize(
     "changes, message",
     [
-        ({"batch_id": "BAD"}, "batch_id 'BAD' must match"),
-        ({"status": "done"}, "status 'done' must be one of"),
-        ({"status": None}, "status None must be one of"),
+        ({"batch_id": "BAD"}, f"batch_id 'BAD' must match {RULE}"),
+        (
+            {"status": "done"},
+            f"status 'done' must be one of {STATUSES}",
+        ),
+        (
+            {"status": None},
+            f"status None must be one of {STATUSES}",
+        ),
         ({"report_bucket": " "}, "report_bucket is missing or not text"),
         ({"started_at": "yesterday"}, "started_at 'yesterday' is not an ISO time"),
         ({"started_at": None}, "started_at is missing or not text"),
@@ -88,13 +95,22 @@ GOOD = {"checks": 1, "blocking": 0, "warnings": 0}
         ({"counts": None}, "counts must be an object"),
         ({"counts": {**GOOD, "checks": True}}, "counts.checks must be an integer"),
         ({"counts": {**GOOD, "blocking": "0"}}, "counts.blocking must be an integer"),
-        ({"counts": {**GOOD, "warnings": -1}}, "counts.warnings must be from 0 to"),
-        ({"counts": {**GOOD, "checks": 10**9 + 1}}, "counts.checks must be from 0"),
-        ({"counts": {"checks": 1, "blocking": 0}}, "counts.warnings must be an int"),
+        (
+            {"counts": {**GOOD, "warnings": -1}},
+            "counts.warnings must be from 0 to 1000000000",
+        ),
+        (
+            {"counts": {**GOOD, "checks": 10**9 + 1}},
+            "counts.checks must be from 0 to 1000000000",
+        ),
+        (
+            {"counts": {"checks": 1, "blocking": 0}},
+            "counts.warnings must be an integer",
+        ),
     ],
 )
 def test_bad_events(aws, changes, message):
-    with pytest.raises(HandlerError, match=message):
+    with pytest.raises(HandlerError, match=exact(message)):
         handler(event(**changes), None)
     assert aws.keys(LAKE, "runs/") == []
 
@@ -106,7 +122,7 @@ def test_largest_count_is_allowed(aws):
 
 
 def test_event_must_be_an_object(aws):
-    with pytest.raises(HandlerError, match="event must be an object"):
+    with pytest.raises(HandlerError, match=exact("event must be an object")):
         handler("text", None)
 
 

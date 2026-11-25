@@ -7,7 +7,7 @@ from botocore.exceptions import ClientError
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from conftest import LAKE, LANDING
+from conftest import LAKE, LANDING, RULE, exact
 from event_strategies import JSON
 from ledgerpipe.handlers import clients
 from ledgerpipe.handlers.common import HandlerError
@@ -115,73 +115,82 @@ def test_changed_manifest_gets_a_new_name(aws):
     assert len(aws.executions()) == 2
 
 
+def fails(bad, message):
+    with pytest.raises(HandlerError, match=exact(message)):
+        handler(bad, None)
+
+
+def put_manifest_bytes(aws, body):
+    key = f"batches/{BATCH}/manifest.json"
+    aws.s3.put_object(Bucket=LANDING, Key=key, Body=body)
+
+
 def test_bad_batch_id_is_rejected(aws):
-    with pytest.raises(HandlerError, match=r"batch_id 'Bad_Id' must match"):
-        handler(event("Bad_Id"), None)
+    fails(event("Bad_Id"), f"batch_id 'Bad_Id' must match {RULE}")
     assert aws.executions() == []
 
 
 def test_too_long_batch_id_is_rejected(aws):
-    handler_error = r"must match \[a-z0-9-\]\{1,40\}"
-    with pytest.raises(HandlerError, match=handler_error):
-        handler(event("a" * 41), None)
+    fails(event("a" * 41), f"batch_id {'a' * 41!r} must match {RULE}")
     aws.upload("a" * 40, FILES)
     assert handler(event("a" * 40), None)["status"] == "started"
 
 
 def test_other_key_is_rejected(aws):
-    with pytest.raises(HandlerError, match="is not batches/<batch_id>/manifest.json"):
-        handler(event(name="vendors.csv"), None)
+    fails(
+        event(name="vendors.csv"),
+        "key 'batches/seed-1-small/vendors.csv' is not "
+        "batches/<batch_id>/manifest.json",
+    )
 
 
 def test_wrong_detail_type(aws):
     bad = {**event(), "detail-type": "Object Deleted"}
-    with pytest.raises(HandlerError, match="detail-type must be 'Object Created'"):
-        handler(bad, None)
+    fails(bad, "detail-type must be 'Object Created'")
 
 
 def test_missing_manifest_object(aws):
-    with pytest.raises(HandlerError, match="manifest 'batches/seed-1-small/manif"):
-        handler(event(), None)
+    fails(event(), "manifest 'batches/seed-1-small/manifest.json' not found")
 
 
 def test_bad_manifest_json(aws):
-    aws.s3.put_object(Bucket=LANDING, Key=f"batches/{BATCH}/manifest.json", Body=b"{")
-    with pytest.raises(HandlerError, match="manifest is not valid JSON"):
+    put_manifest_bytes(aws, b"{")
+    with pytest.raises(HandlerError, match="^manifest is not valid JSON: "):
         handler(event(), None)
 
 
 def test_manifest_not_utf8(aws):
-    aws.s3.put_object(
-        Bucket=LANDING, Key=f"batches/{BATCH}/manifest.json", Body=b"\xff"
-    )
-    with pytest.raises(HandlerError, match="manifest is not valid UTF-8"):
-        handler(event(), None)
+    put_manifest_bytes(aws, b"\xff")
+    fails(event(), "manifest is not valid UTF-8")
 
 
 def test_manifest_too_large(aws):
-    body = b" " * 1_000_001
-    aws.s3.put_object(Bucket=LANDING, Key=f"batches/{BATCH}/manifest.json", Body=body)
-    with pytest.raises(HandlerError, match="manifest is larger than 1000000 bytes"):
+    put_manifest_bytes(aws, b" " * 1_000_001)
+    fails(event(), "manifest is larger than 1000000 bytes")
+
+
+def test_manifest_at_the_size_limit_is_read(aws):
+    put_manifest_bytes(aws, b" " * 1_000_000)
+    with pytest.raises(HandlerError, match="^manifest is not valid JSON: "):
         handler(event(), None)
 
 
 def test_missing_environment(aws, monkeypatch):
     monkeypatch.delenv("STATE_MACHINE_ARN")
-    with pytest.raises(
-        HandlerError, match="environment variable STATE_MACHINE_ARN is not set"
-    ):
-        handler(event(), None)
+    fails(event(), "environment variable STATE_MACHINE_ARN is not set")
 
 
-def test_other_s3_errors_are_not_hidden(aws):
+DENIED = r"^An error occurred \(AccessDenied\) when calling the {} operation: Unknown$"
+
+
+@pytest.mark.parametrize(
+    "method, operation", [("head_object", "HeadObject"), ("get_object", "GetObject")]
+)
+def test_other_s3_errors_are_not_hidden(aws, method, operation):
     aws.upload(BATCH, FILES)
-    denied = ClientError({"Error": {"Code": "AccessDenied"}}, "HeadObject")
-    with mock.patch.object(aws.s3, "head_object", side_effect=denied):
-        with pytest.raises(ClientError, match="AccessDenied"):
-            handler(event(), None)
-    with mock.patch.object(aws.s3, "get_object", side_effect=denied):
-        with pytest.raises(ClientError, match="AccessDenied"):
+    denied = ClientError({"Error": {"Code": "AccessDenied"}}, operation)
+    with mock.patch.object(aws.s3, method, side_effect=denied):
+        with pytest.raises(ClientError, match=DENIED.format(operation)):
             handler(event(), None)
     assert aws.executions() == []
 
