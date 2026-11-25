@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import os
 import sys
 import tempfile
@@ -17,10 +18,15 @@ def write_report(path: Path, text: str) -> None:
         raise OutputError(f"{ascii(str(path))} is not a regular file")
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    with os.fdopen(handle, "w", encoding="utf-8") as stream:
-        stream.write(text)
-    os.chmod(name, 0o644)
-    os.replace(name, path)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.chmod(name, 0o644)
+        os.replace(name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(name)
+        raise
 
 
 def main(argv: list[str]) -> int:

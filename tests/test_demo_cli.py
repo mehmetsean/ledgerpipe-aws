@@ -88,6 +88,30 @@ def test_write_replaces_an_old_report(tmp_path):
     assert os.listdir(tmp_path) == ["report.html"]
 
 
+def test_failed_write_removes_its_temp_file(tmp_path, monkeypatch):
+    out = tmp_path / "report.html"
+    out.write_text("old", encoding="utf-8")
+
+    def broken(source, target):
+        raise OSError("move failed")
+
+    monkeypatch.setattr(run_local.os, "replace", broken)
+    with pytest.raises(OSError, match=exact("move failed")):
+        run_local.write_report(out, "new")
+    assert os.listdir(tmp_path) == ["report.html"]
+    assert out.read_text(encoding="utf-8") == "old"
+
+
+def test_interrupted_write_removes_its_temp_file(tmp_path, monkeypatch):
+    def interrupted(source, mode):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run_local.os, "chmod", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run_local.write_report(tmp_path / "report.html", "new")
+    assert os.listdir(tmp_path) == []
+
+
 def test_write_refuses_a_link_and_leaves_its_target(tmp_path):
     target = tmp_path / "target.txt"
     target.write_text("keep", encoding="utf-8")

@@ -313,3 +313,60 @@ def test_docs_state_the_grace_written_in_the_code(name: str) -> None:
     match = re.search(r"up to (\d+) seconds later, SIGKILL", text)
     assert match is not None
     assert float(match.group(1)) == load().GRACE
+
+
+DRIVER = """import os
+import signal
+import subprocess
+import sys
+
+sys.path.insert(0, os.environ["TF_FAKE_SCRIPTS"])
+import tf_guard
+
+mode = sys.argv[1]
+real_popen = subprocess.Popen
+
+
+def early_signal(*args, **kwargs):
+    os.kill(os.getpid(), signal.SIGTERM)
+    return real_popen(*args, **kwargs)
+
+
+def broken_write(fd, data):
+    raise BrokenPipeError
+
+if mode == "early":
+    subprocess.Popen = early_signal
+if mode == "broken":
+    os.write = broken_write
+sys.exit(tf_guard.main(sys.argv[2:]))
+"""
+
+
+def drive(run: Run, mode: str, *args: str) -> subprocess.CompletedProcess[str]:
+    driver = run.script.parent / "driver.py"
+    driver.write_text(DRIVER, encoding="utf-8")
+    run.env["TF_FAKE_SCRIPTS"] = str(GUARD.parent)
+    return subprocess.run(
+        [sys.executable, str(driver), mode, *args],
+        env=run.env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=WAIT,
+        check=False,
+    )
+
+
+def test_signal_before_the_child_exists_is_forwarded_later(run: Run) -> None:
+    done = drive(run, "early", "hang")
+    assert done.returncode == 128 + signal.SIGTERM
+    assert done.stderr == ""
+
+
+def test_broken_pipe_to_the_gate_is_not_a_traceback(run: Run) -> None:
+    done = drive(run, "broken", "exit", "0")
+    assert done.returncode == 1
+    assert done.stderr == ""
+    assert not run.args_file.exists()
+
