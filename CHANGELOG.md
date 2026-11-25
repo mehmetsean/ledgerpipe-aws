@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (unreleased)
 
+First version, not released. Every step of the build plan in `docs/spec.md` is built; nothing has run on a real AWS account.
+
+- Docs: README rewritten (lead, status list, check list, limits), an architecture diagram in `docs/design.md`, ADR 4 (terraform guard) and ADR 5 (local demo), and the spec status lines brought in line with the code.
+- CI: the terraform job also runs `make tf-guard-check`, `make all` runs it too, and `tests/test_ci_targets.py` checks that the two jobs cover every target of `make all`, that the lint, types and test steps run the same commands as their Makefile recipes, and that no job or step of the two jobs has `if` or `continue-on-error`, apart from the setup steps that run only on a public repo.
+- Fixes: `scripts/tf_guard.py` handles a broken pipe to its start gate and installs its signal handlers before it starts terraform and leaves a signal that the caller ignores ignored, so `nohup` still works; `scripts/tf_guard_check.py` builds its paths from the script location and stops the guard and any left over group when it fails; `write_report` removes its temp file when the write fails, and `demo/run_local.py --out` and `benchmarks/run.py --write` report a path they cannot write with exit code 2 instead of a traceback; the demo counts one Step Functions transition per Map item state, and it clears every `AWS_` environment variable during the run and restores it after, as the moto test fixtures do; the run report has a phone breakpoint.
 - Local demo: `make demo` runs one synthbiz batch with moto S3, the handler functions, the Glue job script and DuckDB in the order the state machine walk gives, and writes a static HTML run report under `demo/out/`; `make demo-rejected` does the same for a batch with planted errors and shows the rejected path. Both run in `make all` and CI. `run_report` writes the per-check results and a cost estimate when its event has `checks` and `usage`, and `cost.as_dict` is new. mypy and the coverage limit now cover `demo/`.
 - `scripts/tf_guard.py`: `make tf-init`, `make tf-validate` and `make tf-test` start terraform through a guard that stops the terraform process group when the guard is gone, so a killed run leaves no process of that group behind. The guard has no timeout of its own. Tested with a stand-in script; `make tf-guard-check` runs it against real terraform.
 - Benchmark: streaming quality checks against a pandas baseline (equal results asserted first, on plain and planted data), bytes scanned per gold view from Parquet metadata, `docs/benchmark.md`, and `scripts/reproduce_readme.py --check` for the README numbers, with `make bench-quick`, `make bench` and `make reproduce`. pandas is a new dev dependency.

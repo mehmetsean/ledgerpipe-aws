@@ -9,6 +9,7 @@ from typing import Optional
 
 GRACE = 5.0
 POLL = 0.2
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 def group_alive(pgid: int) -> bool:
@@ -46,11 +47,17 @@ def watch(guard_pid: int, pgid: int) -> None:
     stop_group(pgid, GRACE)
 
 
-def start_watcher(tf_pid: int) -> None:
+def caught_signals() -> list[int]:
+    return [s for s in SIGNALS if signal.getsignal(s) != signal.SIG_IGN]
+
+
+def start_watcher(tf_pid: int, caught: list[int]) -> None:
     guard_pid = os.getpid()
     if os.fork() != 0:
         return
     try:
+        for signum in caught:
+            signal.signal(signum, signal.SIG_DFL)
         os.setsid()
         null = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):
@@ -66,6 +73,18 @@ def main(argv: list[str]) -> int:
     if shutil.which(name) is None:
         print("tf_guard: could not start the terraform command", file=sys.stderr)
         return 127
+    waiting: list[int] = []
+    box: list[subprocess.Popen[bytes]] = []
+
+    def forward(signum: int, frame: Optional[FrameType]) -> None:
+        if box:
+            box[0].send_signal(signum)
+        else:
+            waiting.append(signum)
+
+    caught = caught_signals()
+    for signum in caught:
+        signal.signal(signum, forward)
     read_end, write_end = os.pipe()
     gate = f'read go <&{read_end} || exit 1; exec {read_end}<&-; exec "$@"'
     child = subprocess.Popen(
@@ -73,16 +92,16 @@ def main(argv: list[str]) -> int:
         start_new_session=True,
         pass_fds=(read_end,),
     )
+    box.append(child)
     os.close(read_end)
-    start_watcher(child.pid)
-    os.write(write_end, b"go\n")
+    start_watcher(child.pid, caught)
+    try:
+        os.write(write_end, b"go\n")
+    except BrokenPipeError:
+        pass
     os.close(write_end)
-
-    def forward(signum: int, frame: Optional[FrameType]) -> None:
-        child.send_signal(signum)
-
-    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(signum, forward)
+    while waiting:
+        child.send_signal(waiting.pop(0))
     code = child.wait()
     return 128 - code if code < 0 else code
 

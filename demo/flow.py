@@ -68,6 +68,14 @@ VIEW_STATE = "CreateViews/CreateView"
 GET_CLASS = ("GetObject", "HeadObject")
 DEFINITION = json.dumps({"StartAt": "Done", "States": {"Done": {"Type": "Succeed"}}})
 ENV_NAMES = ("LANDING_BUCKET", "LAKE_BUCKET", "STATE_MACHINE_ARN")
+FAKE_AWS_ENV = {
+    "AWS_ACCESS_KEY_ID": "testing",
+    "AWS_SECRET_ACCESS_KEY": "testing",
+    "AWS_DEFAULT_REGION": REGION,
+    "AWS_CONFIG_FILE": os.devnull,
+    "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
+    "AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "true",
+}
 
 
 class TaskFailed(Exception):
@@ -79,6 +87,7 @@ class LocalRun:
     report: Report
     usage: cost.RunUsage
     planted: Planted | None
+    landing_seconds: str
 
 
 @dataclass
@@ -143,11 +152,28 @@ def plant_errors(folder: Path) -> Planted:
 
 
 @contextlib.contextmanager
+def fake_aws_env() -> Iterator[None]:
+    names = [n for n in os.environ if n.startswith("AWS_")]
+    kept = {name: os.environ.get(name) for name in [*names, *FAKE_AWS_ENV]}
+    try:
+        for name in names:
+            del os.environ[name]
+        os.environ.update(FAKE_AWS_ENV)
+        yield
+    finally:
+        for name, value in kept.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+@contextlib.contextmanager
 def local_aws() -> Iterator[Aws]:
     kept = {name: os.environ.get(name) for name in ENV_NAMES}
     overrides = dict(clients.OVERRIDES)
     try:
-        with mock_aws():
+        with fake_aws_env(), mock_aws():
             s3 = boto3.client("s3", region_name=REGION)
             sfn = boto3.client("stepfunctions", region_name=REGION)
             s3.create_bucket(Bucket=LANDING)
@@ -330,13 +356,14 @@ class Run:
             took = Decimal(_seconds(self.seconds.get(state, 0.0)))
             gb_seconds += took * MEMORY_MB[name]
         queries = len(gold_files()) if VIEW_STATE in self.seconds else 0
+        inner = sum(1 for state in path if "/" in state)
         self.calls = dict(self.aws.calls)
         calls = self.aws.calls
         gets = sum(calls[name] for name in GET_CLASS)
         return cost.RunUsage(
             lambda_gb_seconds=gb_seconds / 1024,
             lambda_requests=1 + sum(1 for state in path if state in LAMBDA_STATES),
-            sfn_transitions=len(path) + max(queries - 1, 0),
+            sfn_transitions=len(path) - inner + inner * queries,
             glue_dpu_seconds=Decimal(_seconds(self.seconds.get("Transform", 0.0)))
             * GLUE_DPU,
             athena_bytes=[self.silver_bytes] * queries,
@@ -446,8 +473,8 @@ USAGE_NOTES = (
     "Lambda GB-seconds: the local seconds of each handler call times the memory "
     "size set for that function in the Terraform. The report step is counted as "
     "a request, but its own seconds are not known when it writes the estimate.",
-    "Step Functions transitions: one per state in the walked path, and one per "
-    "gold file for the state inside the Map.",
+    "Step Functions transitions: one per state outside the Map in the walked "
+    "path, and for each gold file one per state that its Map item passes.",
     "Glue DPU-seconds: the local seconds of the transform times 0.0625 DPU. "
     "The estimate then applies the minimum billed duration in prices.toml.",
     "Athena bytes: no query ran in Athena. Each gold view is counted as one "
@@ -532,4 +559,4 @@ def run_batch(rejected: bool, work: Path) -> LocalRun:
         finally:
             if run.con is not None:
                 run.con.close()
-    return LocalRun(report, run.usage, planted)
+    return LocalRun(report, run.usage, planted, _seconds(run.landing_seconds))

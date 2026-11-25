@@ -16,6 +16,7 @@ from asl_helpers import ROOT
 
 GUARD = ROOT / "scripts" / "tf_guard.py"
 WAIT = 20.0
+WATCHED = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 STAND_IN = """#!/bin/sh
 if [ "$1" = "exit" ]; then
@@ -97,9 +98,13 @@ class Run:
         self.env["TF_FAKE_MOVED"] = str(self.moved)
         self.started: list[subprocess.Popen[bytes]] = []
 
-    def start(self, *args: str) -> subprocess.Popen[bytes]:
+    def start(self, *args: str, ignored: str = "") -> subprocess.Popen[bytes]:
+        command = [sys.executable, str(GUARD), *args]
+        if ignored:
+            trap = f'trap "" {ignored}; exec "$@"'
+            command = ["/bin/sh", "-c", trap, "sh", *command]
         guard = subprocess.Popen(
-            [sys.executable, str(GUARD), *args],
+            command,
             env=self.env,
             stdin=subprocess.DEVNULL,
             start_new_session=True,
@@ -313,3 +318,122 @@ def test_docs_state_the_grace_written_in_the_code(name: str) -> None:
     match = re.search(r"up to (\d+) seconds later, SIGKILL", text)
     assert match is not None
     assert float(match.group(1)) == load().GRACE
+
+
+DRIVER = """import os
+import signal
+import subprocess
+import sys
+
+sys.path.insert(0, os.environ["TF_FAKE_SCRIPTS"])
+import tf_guard
+
+mode = sys.argv[1]
+real_popen = subprocess.Popen
+
+
+def early_signal(*args, **kwargs):
+    os.kill(os.getpid(), signal.SIGTERM)
+    return real_popen(*args, **kwargs)
+
+
+def broken_write(fd, data):
+    raise BrokenPipeError
+
+if mode == "early":
+    subprocess.Popen = early_signal
+if mode == "broken":
+    os.write = broken_write
+sys.exit(tf_guard.main(sys.argv[2:]))
+"""
+
+
+def drive(run: Run, mode: str, *args: str) -> subprocess.CompletedProcess[str]:
+    driver = run.script.parent / "driver.py"
+    driver.write_text(DRIVER, encoding="utf-8")
+    run.env["TF_FAKE_SCRIPTS"] = str(GUARD.parent)
+    return subprocess.run(
+        [sys.executable, str(driver), mode, *args],
+        env=run.env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=WAIT,
+        check=False,
+    )
+
+
+def test_signal_before_the_child_exists_is_forwarded_later(run: Run) -> None:
+    done = drive(run, "early", "hang")
+    assert done.returncode == 128 + signal.SIGTERM
+    assert done.stderr == ""
+
+
+def test_broken_pipe_to_the_gate_is_not_a_traceback(run: Run) -> None:
+    done = drive(run, "broken", "exit", "0")
+    assert done.returncode == 1
+    assert done.stderr == ""
+    assert not run.args_file.exists()
+
+
+def test_watcher_resets_signal_handlers(tmp_path: Path, monkeypatch) -> None:
+    module = load()
+    seen = tmp_path / "seen"
+
+    def fake_watch(guard_pid: int, pgid: int) -> None:
+        names = [signal.getsignal(s) == signal.SIG_DFL for s in WATCHED]
+        seen.write_text(repr(names), encoding="utf-8")
+
+    monkeypatch.setattr(module, "watch", fake_watch)
+    old = [signal.signal(s, lambda *a: None) for s in WATCHED]
+    try:
+        module.start_watcher(os.getpid(), list(WATCHED))
+        deadline = time.monotonic() + WAIT
+        while not seen.exists():
+            assert time.monotonic() < deadline, "watcher did not run"
+            time.sleep(0.05)
+    finally:
+        for s, handler in zip(WATCHED, old):
+            signal.signal(s, handler)
+    assert seen.read_text(encoding="utf-8") == "[True, True, True]"
+
+
+def test_watcher_keeps_an_ignored_signal_ignored(tmp_path: Path, monkeypatch) -> None:
+    module = load()
+    seen = tmp_path / "seen"
+
+    def fake_watch(guard_pid: int, pgid: int) -> None:
+        found = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+        seen.write_text(repr(found), encoding="utf-8")
+
+    monkeypatch.setattr(module, "watch", fake_watch)
+    old = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        module.start_watcher(os.getpid(), module.caught_signals())
+        deadline = time.monotonic() + WAIT
+        while not seen.exists():
+            assert time.monotonic() < deadline, "watcher did not run"
+            time.sleep(0.05)
+    finally:
+        signal.signal(signal.SIGHUP, old)
+    assert seen.read_text(encoding="utf-8") == "True"
+
+
+@pytest.mark.parametrize(
+    ("name", "signum"),
+    [("HUP", signal.SIGHUP), ("INT", signal.SIGINT), ("TERM", signal.SIGTERM)],
+)
+def test_signal_ignored_by_the_caller_stays_ignored(
+    run: Run, name: str, signum: int
+) -> None:
+    guard = run.start("hang", ignored=name)
+    stand_in, child = run.pids()
+    guard.send_signal(signum)
+    os.kill(stand_in, signum)
+    time.sleep(0.5)
+    assert guard.poll() is None
+    assert alive(stand_in) and alive(child)
+    os.kill(child, signal.SIGKILL)
+    os.kill(stand_in, signal.SIGKILL)
+    assert guard.wait(timeout=WAIT) == 128 + signal.SIGKILL
+    assert wait_gone([stand_in, child])

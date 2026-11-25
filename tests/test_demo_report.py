@@ -126,13 +126,35 @@ def test_hand_written_cells():
     assert '<td class="txt">PutObject</td><td class="num">28</td>' in text
 
 
+def failed_rows(text):
+    start = text.index("<caption>Checks with failed rows</caption>")
+    body = text[start : text.index("</tbody>", start)].split("<tbody>", 1)[1]
+    return re.findall(r"<tr>(.*?)</tr>", body)
+
+
 def test_failed_rows_table_lists_only_failed_checks():
     text = report.render(sample())
-    start = text.index("<caption>Checks with failed rows</caption>")
-    block = text[start : text.index("<details>")]
-    assert "entry_balanced" in block
-    assert "duplicate_payment" not in block
+    assert failed_rows(text) == [
+        '<td class="txt">entry_balanced</td><td class="txt">journal_lines</td>'
+        '<td class="txt">error</td><td class="num">2</td><td class="txt">JE-1</td>'
+    ]
     assert "No check has a failed row." not in text
+
+
+def test_failed_rows_table_keeps_a_single_failed_row_in_order():
+    checks = (
+        report.Check("period_format", "journal_lines", "error", 1, ("JL-9",)),
+        report.Check("entry_balanced", "journal_lines", "error", 0, ()),
+        report.Check("duplicate_payment", "ap_payments", "warn", 3, ("P-1", "P-2")),
+    )
+    text = report.render(sample(checks=checks))
+    assert failed_rows(text) == [
+        '<td class="txt">period_format</td><td class="txt">journal_lines</td>'
+        '<td class="txt">error</td><td class="num">1</td><td class="txt">JL-9</td>',
+        '<td class="txt">duplicate_payment</td><td class="txt">ap_payments</td>'
+        '<td class="txt">warn</td><td class="num">3</td>'
+        '<td class="txt">P-1, P-2</td>',
+    ]
 
 
 def test_no_failed_check_is_said_in_words():
@@ -300,3 +322,13 @@ def test_a_hostile_value_is_shown_as_text():
     assert count(page, "img") == 0
     assert page.tags == parse(report.render(blank(made))).tags
     assert bad in page.texts
+
+
+def test_phone_breakpoint_narrows_padding_and_stacks_facts():
+    pattern = r"@media \(max-width: (\d+)rem\) \{\n(.*?)\n\}\n"
+    match = re.search(pattern, report.STYLE, re.S)
+    assert match is not None
+    assert match.group(1) == "30"
+    rules = match.group(2)
+    assert "padding: var(--space-3)" in rules
+    assert "grid-template-columns: minmax(0, 1fr)" in rules

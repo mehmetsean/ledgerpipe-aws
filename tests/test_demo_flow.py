@@ -56,8 +56,13 @@ def clean(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def accepted(tmp_path_factory):
-    return flow.run_batch(False, tmp_path_factory.mktemp("accepted"))
+def accepted_work(tmp_path_factory):
+    return tmp_path_factory.mktemp("accepted")
+
+
+@pytest.fixture(scope="module")
+def accepted(accepted_work):
+    return flow.run_batch(False, accepted_work)
 
 
 @pytest.fixture(scope="module")
@@ -79,6 +84,18 @@ def failed(run):
 
 def calls(run):
     return dict(run.report.api_calls)
+
+
+def step_seconds(run):
+    return {s.state: Decimal(s.seconds) for s in run.report.steps if s.seconds}
+
+
+def inner_success_path():
+    defn = flow.definition()["States"]["CreateViews"]["ItemProcessor"]
+    names = [defn["StartAt"]]
+    while defn["States"][names[-1]]["Type"] != "Succeed":
+        names.append(defn["States"][names[-1]]["Next"])
+    return names
 
 
 def test_accepted_run_reaches_the_success_state(accepted):
@@ -144,10 +161,11 @@ def test_accepted_usage_counts_are_the_hand_counts(accepted, clean):
     assert len(files) == 14
     assert flow.MONTHS == 3
     assert usage.lambda_requests == 5
-    assert usage.sfn_transitions == 11 + 7 - 1
+    assert inner_success_path() == ["CreateView", "ViewCreated"]
+    outer = [state for state in PASS_PATH if "/" not in state]
+    assert len(outer) == 9
+    assert usage.sfn_transitions == len(outer) + 2 * len(GOLD_NAMES) == 23
     assert len(usage.athena_bytes) == 7
-    assert len(set(usage.athena_bytes)) == 1
-    assert usage.athena_bytes[0] > 0
     assert usage.glue_dpu_seconds == Decimal(seconds["Transform"]) * Decimal("0.0625")
     assert usage.glue_dpu_seconds > 0
     assert usage.lambda_gb_seconds > 0
@@ -160,6 +178,35 @@ def test_accepted_usage_counts_are_the_hand_counts(accepted, clean):
     }
     assert usage.s3_gets == 21 + 24
     assert usage.s3_puts == 28 + 10 + 11
+
+
+def test_accepted_usage_amounts_come_from_seconds_and_file_sizes(
+    accepted, accepted_work
+):
+    seconds = step_seconds(accepted)
+    landing = Decimal(accepted.landing_seconds)
+    assert landing > 0
+    assert seconds["ReportSucceeded"] > 0
+    assert accepted.usage.lambda_gb_seconds == (
+        landing * 256
+        + seconds["QualityGate"] * 512
+        + seconds["CopyToBronze"] * 256
+        + seconds["SwapSilver"] * 256
+    ) / Decimal(1024)
+    silver = [p for p in (accepted_work / "silver").rglob("*") if p.is_file()]
+    assert len(silver) >= len(TABLES)
+    total = sum(p.stat().st_size for p in silver)
+    assert total > 0
+    assert list(accepted.usage.athena_bytes) == [total] * len(GOLD_NAMES)
+
+
+def test_rejected_usage_amounts_come_from_seconds(rejected):
+    seconds = step_seconds(rejected)
+    landing = Decimal(rejected.landing_seconds)
+    assert landing > 0
+    assert rejected.usage.lambda_gb_seconds == (
+        landing * 256 + seconds["QualityGate"] * 512
+    ) / Decimal(1024)
 
 
 def test_memory_sizes_match_the_terraform():
@@ -284,11 +331,25 @@ def test_rejected_landing_rows_show_the_duplicated_customer(rejected, clean):
     assert rows["journal_lines"] == str(len(tables["journal_lines"]))
 
 
+def failed_table_rows(text):
+    start = text.index("<caption>Checks with failed rows</caption>")
+    body = text[start : text.index("</tbody>", start)]
+    return re.findall(r"<tr>(.*?)</tr>", body.split("<tbody>", 1)[1])
+
+
 def test_rejected_page_shows_the_planted_ids(rejected):
     text = report.render(rejected.report)
     assert '<span class="badge fail">rejected</span>' in text
     for _, ids in rejected.report.planted:
         assert f'<td class="txt">{ids}</td>' in text
+    rows = failed_table_rows(text)
+    assert len(rows) == len(failed(rejected)) > 5
+    planted = rejected.planted.bad_period[0]
+    assert (
+        '<td class="txt">period_format</td><td class="txt">journal_lines</td>'
+        '<td class="txt">error</td><td class="num">1</td>'
+        f'<td class="txt">{planted}</td>'
+    ) in rows
     assert "No gold view was built" in text
 
 
@@ -305,6 +366,30 @@ def test_run_leaves_no_environment_or_client_behind(accepted):
     for name in flow.ENV_NAMES:
         assert name not in os.environ
     assert clients.OVERRIDES == {}
+
+
+def test_local_aws_ignores_and_restores_outside_aws_settings(monkeypatch):
+    outside = {
+        "AWS_ENDPOINT_URL": "http://127.0.0.1:9",
+        "AWS_ENDPOINT_URL_S3": "http://127.0.0.1:9",
+        "AWS_PROFILE": "ledgerpipe-missing-profile",
+        "AWS_ACCESS_KEY_ID": "outside-key",
+    }
+    for name, value in outside.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("AWS_SHARED_CREDENTIALS_FILE", raising=False)
+    with flow.local_aws() as aws:
+        assert "AWS_PROFILE" not in os.environ
+        assert "AWS_ENDPOINT_URL_S3" not in os.environ
+        assert os.environ["AWS_CONFIG_FILE"] == os.devnull
+        aws.s3.put_object(Bucket=flow.LANDING, Key="one", Body=b"abc")
+        body = aws.reader.get_object(Bucket=flow.LANDING, Key="one")["Body"]
+        assert body.read() == b"abc"
+    for name, value in outside.items():
+        assert os.environ[name] == value
+    assert "AWS_CONFIG_FILE" not in os.environ
+    assert "AWS_SHARED_CREDENTIALS_FILE" not in os.environ
 
 
 def test_failed_transform_takes_the_failure_path(tmp_path, monkeypatch):
