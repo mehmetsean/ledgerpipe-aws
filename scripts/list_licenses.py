@@ -20,6 +20,7 @@ NAMES = [
     "pyarrow",
     "duckdb",
     "sqlglot",
+    "pandas",
 ]
 
 
