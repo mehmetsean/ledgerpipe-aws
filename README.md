@@ -164,6 +164,8 @@ manifest text (about 1 MB) and the number of rows.
 - The Lambda functions have no dead letter queue and no reserved concurrency. The state machine
   and EventBridge retries are the failure path.
 - The state machine has no execution logging and no X-Ray tracing.
+- A landing file replaced during a run is not caught: no S3 VersionId is passed from the landing
+  check to the quality gate or the copy, so each step reads the current version.
 - All data is synthetic. See [DATA.md](DATA.md).
 - The balance sheet view sums accounts by account type and assumes every account of a type has
   the same normal side, so a contra account would get the wrong sign.
