@@ -75,3 +75,26 @@ run "cutoff_below_athena_minimum_is_rejected" {
 
   expect_failures = [var.bytes_scanned_cutoff_per_query]
 }
+
+run "workgroup_state_engine_and_metrics" {
+  command = plan
+
+  module {
+    source = "./modules/athena"
+  }
+
+  assert {
+    condition     = aws_athena_workgroup.this.state == "ENABLED"
+    error_message = "The workgroup must be ENABLED."
+  }
+
+  assert {
+    condition     = aws_athena_workgroup.this.configuration[0].engine_version[0].selected_engine_version == "Athena engine version 3"
+    error_message = "The workgroup must pin Athena engine version 3."
+  }
+
+  assert {
+    condition     = aws_athena_workgroup.this.configuration[0].publish_cloudwatch_metrics_enabled
+    error_message = "The workgroup must publish CloudWatch metrics."
+  }
+}

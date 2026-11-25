@@ -365,3 +365,178 @@ run "lifecycle_never_expires_a_batch_prefix_by_age" {
     error_message = "Every bucket needs a noncurrent version rule."
   }
 }
+
+run "lifecycle_values_are_pinned" {
+  command = plan
+
+  module {
+    source = "./modules/storage"
+  }
+
+  assert {
+    condition = alltrue([
+      for b, c in aws_s3_bucket_lifecycle_configuration.this :
+      one([for r in c.rule : r if r.id == "abort-incomplete-uploads"]).abort_incomplete_multipart_upload[0].days_after_initiation == 7
+    ])
+    error_message = "Incomplete multipart uploads must be aborted after 7 days on every bucket."
+  }
+
+  assert {
+    condition = (
+      one([for r in aws_s3_bucket_lifecycle_configuration.this["athena-results"].rule : r if r.id == "old-query-results"]).noncurrent_version_expiration[0].noncurrent_days == 1
+      && one([for r in aws_s3_bucket_lifecycle_configuration.this["athena-results"].rule : r if r.id == "old-query-results"]).expiration[0].days == 30
+    )
+    error_message = "Athena results expire after 30 days and noncurrent versions after 1 day."
+  }
+
+  assert {
+    condition = (
+      one([for r in aws_s3_bucket_lifecycle_configuration.this["access-logs"].rule : r if r.id == "old-logs"]).expiration[0].days == 90
+      && one([for r in aws_s3_bucket_lifecycle_configuration.this["access-logs"].rule : r if r.id == "old-logs"]).noncurrent_version_expiration[0].noncurrent_days == 30
+    )
+    error_message = "Access logs expire after 90 days and noncurrent versions after 30 days."
+  }
+
+  assert {
+    condition = (
+      one([for r in aws_s3_bucket_lifecycle_configuration.this["landing"].rule : r if r.id == "noncurrent-versions"]).noncurrent_version_expiration[0].noncurrent_days == 30
+      && one([for r in aws_s3_bucket_lifecycle_configuration.this["lake"].rule : r if r.id == "noncurrent-versions"]).noncurrent_version_expiration[0].noncurrent_days == 30
+      && one([for r in aws_s3_bucket_lifecycle_configuration.this["lake"].rule : r if r.id == "superseded-objects"]).expiration[0].days == 7
+    )
+    error_message = "Landing and lake keep noncurrent versions 30 days, superseded objects go after 7 days."
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_lifecycle_configuration.this["landing"].rule) == 2
+      && length(aws_s3_bucket_lifecycle_configuration.this["lake"].rule) == 3
+      && length(aws_s3_bucket_lifecycle_configuration.this["athena-results"].rule) == 2
+      && length(aws_s3_bucket_lifecycle_configuration.this["access-logs"].rule) == 2
+      && alltrue([for c in values(aws_s3_bucket_lifecycle_configuration.this) : alltrue([for r in c.rule : r.status == "Enabled"])])
+    )
+    error_message = "Rule counts per bucket are fixed and every rule is enabled."
+  }
+}
+
+run "lifecycle_follows_the_variables" {
+  command = plan
+
+  module {
+    source = "./modules/storage"
+  }
+
+  variables {
+    superseded_expiry_days   = 3
+    noncurrent_expiry_days   = 11
+    query_result_expiry_days = 12
+    access_log_expiry_days   = 13
+  }
+
+  assert {
+    condition = (
+      one([for r in aws_s3_bucket_lifecycle_configuration.this["lake"].rule : r if r.id == "superseded-objects"]).expiration[0].days == 3
+      && one([for r in aws_s3_bucket_lifecycle_configuration.this["landing"].rule : r if r.id == "noncurrent-versions"]).noncurrent_version_expiration[0].noncurrent_days == 11
+      && one([for r in aws_s3_bucket_lifecycle_configuration.this["athena-results"].rule : r if r.id == "old-query-results"]).expiration[0].days == 12
+      && one([for r in aws_s3_bucket_lifecycle_configuration.this["access-logs"].rule : r if r.id == "old-logs"]).expiration[0].days == 13
+      && one([for r in aws_s3_bucket_lifecycle_configuration.this["access-logs"].rule : r if r.id == "old-logs"]).noncurrent_version_expiration[0].noncurrent_days == 11
+    )
+    error_message = "Every expiry must follow its variable."
+  }
+}
+
+run "log_prefix_names_the_source_bucket" {
+  command = plan
+
+  module {
+    source = "./modules/storage"
+  }
+
+  assert {
+    condition = (
+      aws_s3_bucket_logging.this["landing"].target_prefix == "logs/landing/"
+      && aws_s3_bucket_logging.this["lake"].target_prefix == "logs/lake/"
+      && aws_s3_bucket_logging.this["athena-results"].target_prefix == "logs/athena-results/"
+    )
+    error_message = "Each bucket must log under logs/<role>/."
+  }
+}
+
+run "access_logs_bucket_has_no_bucket_key" {
+  command = plan
+
+  module {
+    source = "./modules/storage"
+  }
+
+  assert {
+    condition     = !one(aws_s3_bucket_server_side_encryption_configuration.this["access-logs"].rule).bucket_key_enabled
+    error_message = "SSE-S3 on access-logs must not use a bucket key."
+  }
+
+  assert {
+    condition = alltrue([
+      for b in ["landing", "lake", "athena-results"] :
+      length(one(aws_s3_bucket_server_side_encryption_configuration.this[b].rule).apply_server_side_encryption_by_default) == 1
+    ])
+    error_message = "Every data bucket needs one default encryption block."
+  }
+}
+
+run "key_policy_trusts_the_account_root" {
+  command = plan
+
+  module {
+    source = "./modules/storage"
+  }
+
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.key.statement :
+      s.effect == "Allow"
+      && length(s.principals) == 1
+      && one(s.principals).type == "AWS"
+      && length(one(s.principals).identifiers) == 1
+      && endswith(one(one(s.principals).identifiers), ":root")
+      && startswith(one(one(s.principals).identifiers), "arn:")
+      && s.resources == toset(["*"])
+    ])
+    error_message = "Both key policy statements must trust the account root principal."
+  }
+
+  assert {
+    condition = (
+      length(data.aws_iam_policy_document.key.statement) == 2
+      && length([for s in data.aws_iam_policy_document.key.statement : s if s.sid == "AccountAdministration"]) == 1
+      && length([for s in data.aws_iam_policy_document.key.statement : s if s.sid == "AccountDelegatesUse"]) == 1
+    )
+    error_message = "The key policy has exactly an administration and a use statement."
+  }
+
+  assert {
+    condition = (
+      one([for s in data.aws_iam_policy_document.key.statement : s if s.sid == "AccountDelegatesUse"]).actions == toset([
+        "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext", "kms:ReEncryptFrom", "kms:ReEncryptTo",
+      ])
+      && !contains(one([for s in data.aws_iam_policy_document.key.statement : s if s.sid == "AccountAdministration"]).actions, "kms:Decrypt")
+      && one([for s in data.aws_iam_policy_document.key.statement : s if s.sid == "AccountAdministration"]).actions == toset([
+        "kms:CancelKeyDeletion", "kms:CreateAlias", "kms:DeleteAlias", "kms:DescribeKey", "kms:DisableKey", "kms:DisableKeyRotation",
+        "kms:EnableKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListAliases", "kms:ListResourceTags",
+        "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource", "kms:UpdateAlias", "kms:UpdateKeyDescription",
+      ])
+    )
+    error_message = "The use statement holds the six data actions and the administration statement holds exactly the 18 named actions."
+  }
+}
+
+run "key_and_alias_settings" {
+  command = plan
+
+  module {
+    source = "./modules/storage"
+  }
+
+  assert {
+    condition     = aws_kms_key.this.description == "ledgerpipe data key" && aws_kms_alias.this.name == "alias/example-ledgerpipe-ledgerpipe"
+    error_message = "The key description and alias name are fixed."
+  }
+}
