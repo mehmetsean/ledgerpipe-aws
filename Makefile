@@ -33,13 +33,13 @@ airflow-check:
 	uv pip install --python $(AIRFLOW_VENV)/bin/python --group airflow --constraint $(AIRFLOW_CONSTRAINTS)
 	PYTHONPATH=src $(AIRFLOW_VENV)/bin/python -m pytest -o addopts="" -q tests/test_dag.py
 
-TF = terraform -chdir=infra
+TF = python3 scripts/tf_guard.py -chdir=infra
 
 tf-init:
 	$(TF) init -backend=false -input=false
 
 tf-fmt:
-	$(TF) fmt -check -recursive
+	terraform -chdir=infra fmt -check -recursive
 
 tf-validate: tf-init
 	$(TF) validate
