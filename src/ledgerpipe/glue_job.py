@@ -48,7 +48,9 @@ def _run(args: argparse.Namespace) -> None:
         raise TransformError(f"batch_id {batch_id[:80]!r} must match [a-z0-9-]{{1,40}}")
     bucket = args.report_bucket
     wanted = os.environ.get("LAKE_BUCKET", "")
-    if wanted and bucket != wanted:
+    if not wanted:
+        raise TransformError("environment variable LAKE_BUCKET is not set")
+    if bucket != wanted:
         raise TransformError(f"report_bucket {bucket[:80]!r} is not the lake bucket")
     s3 = get_client("s3")
     with tempfile.TemporaryDirectory() as work:

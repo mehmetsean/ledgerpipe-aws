@@ -13,6 +13,7 @@ from conftest import LAKE, LANDING
 from ledgerpipe.glue_job import main
 from ledgerpipe.schema import TABLES
 from ledgerpipe.steps import bronze_key, silver_prefix
+from ledgerpipe.transform import TransformError
 
 BATCH = "seed-1-small"
 
@@ -138,6 +139,66 @@ def test_upload_error_fails(aws, files, capsys):
     assert capsys.readouterr().err == (
         "transform failed: AWS call PutObject failed: AccessDenied\n"
     )
+
+
+def test_report_bucket_check_fails_closed(aws, monkeypatch, capsys):
+    monkeypatch.delenv("LAKE_BUCKET")
+    assert main(argv()) == 1
+    assert capsys.readouterr().err == (
+        "transform failed: environment variable LAKE_BUCKET is not set\n"
+    )
+
+
+def test_long_error_location_is_cut(aws, files, capsys):
+    put_bronze(aws, files)
+    long = TransformError("x" * 300 + ": detail")
+    with mock.patch("ledgerpipe.glue_job.write_parquet", side_effect=long):
+        assert main(argv()) == 1
+    assert capsys.readouterr().err == "transform failed: " + "x" * 200 + "\n"
+
+
+class Spy(io.TextIOWrapper):
+    made = []
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.close_calls = 0
+        Spy.made.append(self)
+
+    def close(self):
+        self.close_calls += 1
+        super().close()
+
+
+def test_streams_are_closed_after_a_good_run(aws, files):
+    put_bronze(aws, files)
+    Spy.made.clear()
+    with mock.patch("ledgerpipe.glue_job.io.TextIOWrapper", Spy):
+        assert main(argv()) == 0
+    assert len(Spy.made) == len(TABLES)
+    assert all(stream.close_calls == 1 for stream in Spy.made)
+
+
+def test_stream_is_closed_after_an_error(aws, files):
+    put_bronze(aws, files, changes={"chart_of_accounts": b"wrong,header\n"})
+    Spy.made.clear()
+    with mock.patch("ledgerpipe.glue_job.io.TextIOWrapper", Spy):
+        assert main(argv()) == 1
+    assert len(Spy.made) == 1
+    assert Spy.made[0].close_calls == 1
+
+
+def test_quoted_newlines_and_non_ascii_survive(aws, files):
+    rows = list(csv.reader(io.StringIO(files["vendors"].decode("utf-8"), newline="")))
+    name = rows[0].index("vendor_name")
+    rows[1][name] = 'Zo\u00eb "Caf\u00e9"\r\nline two\nthree \u4e2d'
+    out = io.StringIO(newline="")
+    csv.writer(out, lineterminator="\n").writerows(rows)
+    put_bronze(aws, files, changes={"vendors": out.getvalue().encode("utf-8")})
+    assert main(argv()) == 0
+    key = aws.keys(LAKE, silver_prefix("vendors", BATCH))[0]
+    names = read_back(aws, key).column("vendor_name").to_pylist()
+    assert names[0] == rows[1][name]
 
 
 def test_bad_batch_id_fails(aws, capsys):

@@ -18,6 +18,9 @@ def silver_tables(lake):
             "Name": name,
             "DatabaseName": "ledger_silver",
             "CreateTime": "2026-11-25",
+            "Owner": "ledgerpipe",
+            "Retention": 3,
+            "Description": f"silver {name}",
             "TableType": "EXTERNAL_TABLE",
             "Parameters": {"EXTERNAL": "TRUE", "classification": "parquet"},
             "PartitionKeys": [
@@ -44,6 +47,7 @@ class FakeGlue:
     def _enter(self, operation, args):
         shape = self.model.operation_model(operation).input_shape
         validate_parameters(args, shape)
+        assert args["DatabaseName"] == "ledger_silver"
         self.calls.append((operation, args))
         if operation in self.fail:
             raise self.fail[operation]
@@ -62,7 +66,10 @@ class FakeGlue:
     def update_table(self, **args):
         self._enter("UpdateTable", args)
         name = args["TableInput"]["Name"]
-        self.tables[name] = {**self.tables[name], **copy.deepcopy(args["TableInput"])}
+        self.tables[name] = {
+            "DatabaseName": args["DatabaseName"],
+            **copy.deepcopy(args["TableInput"]),
+        }
         return {}
 
     def get_paginator(self, name):

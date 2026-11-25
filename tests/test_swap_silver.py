@@ -10,7 +10,7 @@ from event_strategies import JSON
 from fake_glue import FakeGlue, silver_tables
 from ledgerpipe.handlers import clients
 from ledgerpipe.handlers.common import HandlerError
-from ledgerpipe.handlers.swap_silver import handler
+from ledgerpipe.handlers.swap_silver import _existing, _periods, handler
 from ledgerpipe.schema import TABLES
 
 ONE = "batch-one"
@@ -133,9 +133,22 @@ def test_table_input_keeps_the_table_fields(aws, glue):
     table = glue.tables["vendors"]
     assert table["Parameters"] == {"EXTERNAL": "TRUE", "classification": "parquet"}
     assert table["TableType"] == "EXTERNAL_TABLE"
-    before = silver_tables(LAKE)["vendors"]["StorageDescriptor"]["Columns"]
-    assert table["StorageDescriptor"]["Columns"] == before
+    before = silver_tables(LAKE)["vendors"]
+    assert (
+        table["StorageDescriptor"]["Columns"] == before["StorageDescriptor"]["Columns"]
+    )
     assert table["DatabaseName"] == "ledger_silver"
+    for name in (
+        "Name",
+        "Owner",
+        "Retention",
+        "Description",
+        "PartitionKeys",
+        "TableType",
+        "Parameters",
+    ):
+        assert table[name] == before[name]
+    assert "CreateTime" not in table
 
 
 def test_retry_of_the_same_batch_changes_nothing(aws, glue):
@@ -412,3 +425,59 @@ def test_every_partition_points_at_the_latest_batch(glue, first, second):
     expected = want_locations(ONE, first)
     expected.update(want_locations(TWO, second))
     assert glue.locations() == expected
+
+
+def test_location_with_the_new_slash_free_value_is_not_written(aws, glue):
+    land(aws, ONE)
+    handler(event(ONE), None)
+    glue.calls.clear()
+    new = f"s3://{LAKE}/silver/vendors/batch_id={ONE}"
+    glue.tables["vendors"]["StorageDescriptor"]["Location"] = new
+    handler(event(ONE), None)
+    assert glue.writes() == []
+
+
+def test_partition_location_without_a_slash_is_not_written(aws, glue):
+    land(aws, ONE)
+    handler(event(ONE), None)
+    glue.calls.clear()
+    for part in glue.partitions.values():
+        part["StorageDescriptor"]["Location"] = part["StorageDescriptor"][
+            "Location"
+        ].rstrip("/")
+    result = handler(event(ONE), None)
+    assert glue.writes() == []
+    assert result["previous"]["journal_lines"] == []
+
+
+def test_periods_need_the_exact_prefix_and_a_file():
+    prefix = "silver/journal_lines/batch_id=b1/"
+    keys = [
+        prefix + "period=2026-01/part-0.parquet",
+        prefix + "period=2026-02/",
+        "x/" + prefix + "period=2026-03/part-0.parquet",
+        prefix + "period=2026-04/more/part-0.parquet",
+        "period=2026-05/part-0.parquet",
+        prefix + "other/period=2026-06/part-0.parquet",
+    ]
+    assert _periods(keys, prefix) == ["2026-01", "2026-04"]
+
+
+class Pages:
+    def __init__(self, pages):
+        self.pages = pages
+
+    def get_paginator(self, name):
+        return self
+
+    def paginate(self, **args):
+        return self.pages
+
+
+def test_existing_partitions_keep_the_last_duplicate():
+    first = {"Values": ["p1"], "StorageDescriptor": {"Location": "a"}}
+    second = {"Values": ["p1"], "StorageDescriptor": {"Location": "b"}}
+    other = {"Values": ["p2"], "StorageDescriptor": {"Location": "c"}}
+    pages = Pages([{"Partitions": [first, other]}, {"Partitions": [second]}])
+    found = _existing(pages, "journal_lines")
+    assert found == {"p1": second, "p2": other}
