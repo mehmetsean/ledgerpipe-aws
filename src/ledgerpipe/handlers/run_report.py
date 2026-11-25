@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from botocore.exceptions import ClientError
 
@@ -57,7 +57,7 @@ class ReportEvent(TypedDict):
     started_at: str
     finished_at: str
     counts: QualityCounts | None
-    checks: list[CheckRow] | None
+    checks: NotRequired[list[CheckRow] | None]
 
 
 class ReportResult(TypedDict):
