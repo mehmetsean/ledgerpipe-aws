@@ -6,7 +6,7 @@ Status: early build. Built so far: the five handlers (tested with moto and a Glu
 
 A finance data pipeline on AWS has many moving parts: buckets, a catalog, a transform job, a query engine, a trigger, an orchestrator and the IAM that ties them together. A reader who wants to see a tested, least privilege layout for ledger data, with accounting checks before load and an estimate of what one run costs, has to build it from scratch.
 
-ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. Plain Python holds the logic (quality checks, transform, handlers, cost estimate). Every claim is planned to have an offline check: moto for AWS API calls, direct handler calls, a walk of the state machine definition, DuckDB running the same view SQL on the same Parquet files, and `terraform validate`, `terraform test` with mock providers, tflint and checkov for the infrastructure. No AWS account is used. The code has never run on a real AWS account; the README is planned to say so in its first section.
+ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. Plain Python holds the logic (quality checks, transform, handlers, cost estimate). Every claim is planned to have an offline check: moto for AWS API calls, direct handler calls, a walk of the state machine definition, DuckDB running the same view SQL on the same Parquet files, and `terraform validate`, `terraform test` with mock providers, tflint and checkov for the infrastructure. No AWS account is used. The code has never run on a real AWS account; the README says so in its first section.
 
 ## User
 
@@ -163,7 +163,7 @@ See docs/adr.
 
 ## Repo layout
 
-Target layout. Only `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/tests/`, `docs/iam.md`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `glue_job.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests exist today.
+Target layout. Built today: `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/modules/compute`, `infra/modules/iam`, `infra/modules/orchestration`, `infra/tests/`, `docs/iam.md`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `glue_job.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests exist today.
 
 ```
 dags/                  ledgerpipe_run.py (Airflow, not deployed)
@@ -192,7 +192,7 @@ Limits that name a test or check describe planned work, not built work.
 - The moto S3 checksum test cannot show how real S3 marks a composite checksum: moto returns no `ChecksumType` and no `-N` suffix on the checksum for a multipart object, so the test relies on the `-N` suffix of the ETag, and `sha256_hex` also checks the other two signs. Real S3 is not called.
 - S3 to EventBridge delivery is not tested; handlers get sample event JSON.
 - Terraform mock providers return fake values; a passing plan does not prove apply works or that IAM allows every call at runtime. No IAM policy simulation is done.
-- Cost figures are estimates from a dated price file and local usage, not a bill. The prices marked "check source" in `prices.toml` were not confirmed on the page, and the Glue minimum assumes one DPU.
+- Cost figures are estimates from a dated price file and local usage, not a bill. The prices marked "check source" in `prices.toml` were not confirmed on the page, and the Glue minimum in the estimate assumes one DPU, while the Terraform job sets `max_capacity` 0.0625 (infra/modules/compute/main.tf), so the estimate does not describe that job.
 - `cost.py` needs Python 3.12 (the `requires-python` of the project), so it is not part of the Python 3.9 check. `DEFAULT_PRICES_PATH` works from a source checkout only.
 - The tests listed above run under Python 3.9 and 3.12 only. The Glue job itself, pyarrow on Python shell 3.9 and the zip in `--extra-py-files` are not run anywhere. The Terraform sets no pyarrow wheel: the variable `glue_extra_py_files` takes the S3 URI of one, and whether the Python shell image already has pyarrow was not checked.
 - Lambda size and time limits are planned to be checked only against local batch sizes.

@@ -323,6 +323,13 @@ data "aws_iam_policy_document" "state_machine" {
   }
 
   statement {
+    sid       = "WaitForSyncTasks"
+    effect    = "Allow"
+    actions   = ["events:PutTargets", "events:PutRule", "events:DescribeRule"]
+    resources = ["arn:${local.p}:events:${local.r}:${local.a}:rule/StepFunctionsGetEventsFor*"]
+  }
+
+  statement {
     sid       = "RunViewQueries"
     effect    = "Allow"
     actions   = ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:StopQueryExecution"]

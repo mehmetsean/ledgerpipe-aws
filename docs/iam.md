@@ -6,7 +6,7 @@ Rule: policies are built with `aws_iam_policy_document`, name their actions, and
 
 ## Key policy (`infra/modules/storage/kms.tf`)
 
-- Resource `*` in both statements. In a key policy, the resource element refers to the key the policy is attached to, and AWS requires `*` there (https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-overview.html).
+- Resource `*` in both statements. In a key policy, the resource element refers to the key the policy is attached to, and the key policy resource element names the key itself, so `*` is used (https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-overview.html).
 - Principal: the account root, with named actions only. This lets IAM policies in the account grant the named use actions to roles, and it keeps the account able to fix the key. The use actions are `Decrypt`, `Encrypt`, `GenerateDataKey`, `GenerateDataKeyWithoutPlaintext`, `ReEncryptFrom` and `ReEncryptTo`. No `kms:*` action is used. The account id comes from `aws_caller_identity`, so no account id is in the files.
 
 ## Bucket policies (`infra/modules/storage/main.tf`)
@@ -16,25 +16,31 @@ Rule: policies are built with `aws_iam_policy_document`, name their actions, and
 
 ## Role policies (`infra/modules/iam/main.tf`)
 
-One role per function, one for the Glue job and one for the state machine, each with an `access` policy and a `logs` policy. Every trust policy names one service principal and is limited by `aws:SourceAccount`. The role policies are built from names, so no role depends on a function or the state machine and there is no cycle: the ARNs of the functions, the job and the machine are written out from the names and the account, region and partition data sources.
+One role per function and one for the Glue job, each with an `access` policy and a `logs` policy. The state machine role has an `access` policy only. Every trust policy names one service principal and is limited by `aws:SourceAccount`. The role policies are built from names, so no role depends on a function or the state machine and there is no cycle: the ARNs of the functions, the job and the machine are written out from the names and the account, region and partition data sources.
 
 | Role | Actions | Resources |
 | --- | --- | --- |
-| `on_landing` | `s3:GetObject`, `s3:ListBucket`, `kms:Decrypt` | landing `batches/*`, the landing bucket for the list |
+| `on_landing` | `s3:GetObject` | landing `batches/*` |
+| `on_landing` | `s3:ListBucket` | the landing bucket, prefix `batches/*` |
 | `on_landing` | `states:StartExecution`, `states:DescribeExecution` | the state machine, its executions |
-| `quality_gate` | `s3:GetObject`, `s3:GetObjectTagging`, `s3:ListBucket` | landing `batches/*` and `rejected/*` |
+| `quality_gate` | `s3:GetObject`, `s3:GetObjectTagging` | landing `batches/*` |
+| `quality_gate` | `s3:ListBucket` | the landing bucket, prefixes `batches/*` and `rejected/*` |
 | `quality_gate` | `s3:PutObject`, `s3:PutObjectTagging`, `s3:DeleteObject` | landing `rejected/*` |
 | `quality_gate` | `s3:PutObject` | lake `runs/*` |
-| `copy_to_bronze` | `s3:GetObject`, `s3:GetObjectTagging`, `s3:ListBucket` | landing `batches/*` |
+| `copy_to_bronze` | `s3:GetObject`, `s3:GetObjectTagging` | landing `batches/*` |
+| `copy_to_bronze` | `s3:ListBucket` | the landing bucket, prefix `batches/*` |
 | `copy_to_bronze` | `s3:PutObject`, `s3:PutObjectTagging` | lake `bronze/*` |
-| `swap_silver` | `s3:ListBucket`, `s3:PutObjectTagging` | lake `silver/*` |
+| `swap_silver` | `s3:ListBucket` | the lake bucket, prefix `silver/*` |
+| `swap_silver` | `s3:PutObjectTagging` | lake `silver/*` |
 | `swap_silver` | `glue:GetDatabase`, `glue:GetTable`, `glue:UpdateTable` | catalog, database `ledger_silver`, the silver tables |
 | `swap_silver` | `glue:GetPartitions`, `glue:BatchCreatePartition`, `glue:BatchUpdatePartition` | catalog, database `ledger_silver`, table `journal_lines` |
 | `run_report` | `s3:PutObject` | lake `runs/*` |
-| Glue job | `s3:GetObject`, `s3:ListBucket` | lake `bronze/*` and `code/*` |
+| Glue job | `s3:GetObject` | lake `bronze/*` and `code/*` |
+| Glue job | `s3:ListBucket` | the lake bucket, prefixes `bronze/*` and `code/*` |
 | Glue job | `s3:PutObject`, `s3:AbortMultipartUpload` | lake `silver/*` |
 | state machine | `lambda:InvokeFunction` | the four step functions, not `on_landing` |
 | state machine | `glue:StartJobRun`, `glue:GetJobRun`, `glue:GetJobRuns`, `glue:BatchStopJobRun` | the transform job |
+| state machine | `events:PutTargets`, `events:PutRule`, `events:DescribeRule` | rules named `StepFunctionsGetEventsFor*` (wildcard, see below) |
 | state machine | `athena:StartQueryExecution`, `athena:GetQueryExecution`, `athena:StopQueryExecution`, `athena:GetDataCatalog` | the workgroup, the data catalog |
 | state machine | `glue:GetDatabase`, `glue:GetTable`, `glue:CreateTable`, `glue:UpdateTable` | catalog, silver and gold databases, silver tables, gold tables |
 | state machine | `s3:GetBucketLocation`, `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:AbortMultipartUpload` | the results bucket, `results/*` |
@@ -56,6 +62,7 @@ Every resource or condition value with a `*` in the role policies is in this tab
 | `/code/*` | lake object ARN | The Glue job reads its script and zip. The two file names are fixed, but the prefix keeps a new wheel readable. |
 | `/silver/*` | lake object ARN | One folder per table and batch, and the old ones that swap_silver tags. |
 | `/results/*` | results bucket object ARN | Athena writes one file per query. |
+| `:rule/StepFunctionsGetEventsFor*` | event rules in the state machine role | The `.sync` integrations for Glue and Athena make Step Functions create managed rules in EventBridge. The rule names are fixed by AWS, and the exact names were not checked, so the policy matches the common prefix. |
 | `:*` | log stream ARN of a log group, and the executions of the state machine | The log stream names are made at run time, so the policy names the log group and all of its streams. `states:DescribeExecution` takes an execution ARN, and the execution names are made at run time. |
 | `/*` | gold table ARNs | The gold views are created by the state machine, not by Terraform, so the names are not known (see design.md). Limited to database `ledger_gold`. |
 | `batches/*` | `s3:prefix` condition of `s3:ListBucket` | Limits listing to the prefix. |
@@ -68,7 +75,8 @@ Every resource or condition value with a `*` in the role policies is in this tab
 ### Limits of the role policies
 
 - Not run on AWS. A missing action shows up only in a real run. Known open points: a `HEAD` on a missing key may answer 403 instead of 404 when the `s3:ListBucket` grant has a prefix condition, because the condition key `s3:prefix` is absent on a `HEAD`; the handlers then raise an AWS error and do not return `incomplete`. The view queries may need read access to the silver data in S3 and `glue:GetPartitions` on the silver tables, which the state machine role does not have. Neither point was checked against AWS.
-- The state machine has no logging configuration, so it has no CloudWatch Logs statement (that API needs a resource `*`).
+- The EventBridge permissions of the state machine role were not checked on real AWS, and neither was the rule name prefix.
+- The state machine has no logging configuration, so it has no CloudWatch Logs statement.
 - `swap_silver` tags the old objects after `UpdateTable`. If tagging fails, the table already points at the new batch and the old objects stay untagged, so the lifecycle rule does not expire them. The handler raises and the run ends in `ReportFailed`. Nothing repairs the missing tags today.
 - `run_report` checks only the report bucket (`LAKE_BUCKET`). It gets `LANDING_BUCKET` like every function but never reads the landing bucket, and its role has no access to it.
 - The IAM user or role that runs `terraform apply` needs its own rights. They are not in this repo.

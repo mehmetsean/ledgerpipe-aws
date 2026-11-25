@@ -157,6 +157,24 @@ run "glue_job_is_a_python_shell_with_the_lake_bucket" {
   }
 }
 
+run "uploads_change_when_the_files_change" {
+  command = plan
+
+  module {
+    source = "./modules/compute"
+  }
+
+  assert {
+    condition     = aws_s3_object.code.source_hash == "d41d8cd98f00b204e9800998ecf8427e" && aws_s3_object.code.source_hash == data.archive_file.code.output_md5
+    error_message = "The zip upload is tied to the md5 of the archive."
+  }
+
+  assert {
+    condition     = endswith(aws_s3_object.script.source, "src/ledgerpipe/glue_job.py") && aws_s3_object.script.source_hash == filemd5(aws_s3_object.script.source)
+    error_message = "The script upload is tied to the md5 of src/ledgerpipe/glue_job.py."
+  }
+}
+
 run "extra_wheels_are_added_to_the_glue_arguments" {
   command = plan
 
@@ -213,6 +231,14 @@ run "log_groups_are_kept_for_the_given_days" {
 
   variables {
     log_retention_days = 30
+  }
+
+  assert {
+    condition = (
+      toset(keys(aws_cloudwatch_log_group.lambda)) == toset(keys(aws_lambda_function.this))
+      && alltrue([for k, g in aws_cloudwatch_log_group.lambda : g.name == "/aws/lambda/${aws_lambda_function.this[k].function_name}"])
+    )
+    error_message = "Every function has a log group with its own name, so the depends_on on the log groups covers each one."
   }
 
   assert {

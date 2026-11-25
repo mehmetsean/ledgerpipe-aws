@@ -48,6 +48,14 @@ run "rule_matches_only_manifest_objects_in_the_landing_bucket" {
 
   assert {
     condition = (
+      one(aws_cloudwatch_event_target.on_landing.retry_policy).maximum_retry_attempts == 3
+      && one(aws_cloudwatch_event_target.on_landing.retry_policy).maximum_event_age_in_seconds == 3600
+    )
+    error_message = "The target retries 3 times within one hour."
+  }
+
+  assert {
+    condition = (
       aws_lambda_permission.events.principal == "events.amazonaws.com"
       && aws_lambda_permission.events.action == "lambda:InvokeFunction"
       && aws_lambda_permission.events.function_name == "arn:aws:lambda:us-east-1:111122223333:function:ledgerpipe-on_landing"
@@ -97,6 +105,26 @@ run "state_machine_definition_parses_and_names_the_right_arns" {
       && jsondecode(aws_sfn_state_machine.this.definition).States.CreateViews.ItemProcessor.States.CreateView.Parameters.WorkGroup == "ledgerpipe"
     )
     error_message = "Transform starts the Glue job and CreateView uses the workgroup."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_sfn_state_machine.this.definition).StartAt == "QualityGate"
+      && jsondecode(aws_sfn_state_machine.this.definition).States.QualityChoice.Default == "ReportRejected"
+      && jsondecode(aws_sfn_state_machine.this.definition).States.QualityChoice.Choices[0].Next == "CopyToBronze"
+      && jsondecode(aws_sfn_state_machine.this.definition).States.CopyToBronze.Next == "Transform"
+      && jsondecode(aws_sfn_state_machine.this.definition).States.Transform.Next == "SwapSilver"
+      && jsondecode(aws_sfn_state_machine.this.definition).States.SwapSilver.Next == "GoldQueries"
+    )
+    error_message = "The happy path runs QualityGate, CopyToBronze, Transform, SwapSilver, then the views, and a rejected batch goes to ReportRejected."
+  }
+
+  assert {
+    condition = alltrue([
+      for k, s in jsondecode(aws_sfn_state_machine.this.definition).States :
+      alltrue([for c in s.Catch : c.Next == (k == "ReportFailed" ? "RunFailed" : "ReportFailed")]) if contains(keys(s), "Catch")
+    ])
+    error_message = "Every Catch goes to ReportFailed, and the Catch of ReportFailed goes to RunFailed."
   }
 
   assert {

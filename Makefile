@@ -13,7 +13,7 @@ lint:
 types:
 	. .venv/bin/activate && mypy --strict src
 
-DENYLIST ?= $(HOME)/.config/tuzunko/denylist.txt
+DENYLIST ?=
 BANNED_ENV = $(if $(wildcard $(DENYLIST)),LEDGERPIPE_BANNED_WORDS=$(DENYLIST))
 
 test:

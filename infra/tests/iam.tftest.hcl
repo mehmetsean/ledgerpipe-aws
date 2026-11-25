@@ -98,6 +98,7 @@ run "role_actions_are_exactly_the_ones_the_handlers_need" {
   assert {
     condition = toset(flatten([for s in data.aws_iam_policy_document.state_machine.statement : s.actions])) == toset([
       "lambda:InvokeFunction",
+      "events:PutTargets", "events:PutRule", "events:DescribeRule",
       "glue:StartJobRun", "glue:GetJobRun", "glue:GetJobRuns", "glue:BatchStopJobRun",
       "athena:StartQueryExecution", "athena:GetQueryExecution", "athena:StopQueryExecution", "athena:GetDataCatalog",
       "glue:GetDatabase", "glue:GetTable", "glue:CreateTable", "glue:UpdateTable",
@@ -208,6 +209,7 @@ run "wildcard_resources_are_the_documented_ones" {
       "arn:aws:s3:::example-ledgerpipe-athena-results/results/*",
       "arn:aws:states:us-east-1:111122223333:execution:ledgerpipe-run:*",
       "arn:aws:glue:us-east-1:111122223333:table/ledger_gold/*",
+      "arn:aws:events:us-east-1:111122223333:rule/StepFunctionsGetEventsFor*",
       "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/ledgerpipe-on_landing:*",
       "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/ledgerpipe-quality_gate:*",
       "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/ledgerpipe-run_report:*",
@@ -341,6 +343,8 @@ run "glue_and_state_machine_statements_are_scoped" {
         "arn:aws:lambda:us-east-1:111122223333:function:ledgerpipe-run_report",
       ])
       && one([for s in data.aws_iam_policy_document.state_machine.statement : s if s.sid == "RunTransformJob"]).resources == toset(["arn:aws:glue:us-east-1:111122223333:job/ledgerpipe-transform"])
+      && one([for s in data.aws_iam_policy_document.state_machine.statement : s if s.sid == "WaitForSyncTasks"]).actions == toset(["events:PutTargets", "events:PutRule", "events:DescribeRule"])
+      && one([for s in data.aws_iam_policy_document.state_machine.statement : s if s.sid == "WaitForSyncTasks"]).resources == toset(["arn:aws:events:us-east-1:111122223333:rule/StepFunctionsGetEventsFor*"])
       && one([for s in data.aws_iam_policy_document.state_machine.statement : s if s.sid == "RunViewQueries"]).resources == toset(["arn:aws:athena:us-east-1:111122223333:workgroup/ledgerpipe"])
     )
     error_message = "The state machine invokes the four step functions (not on_landing), one job and one workgroup."

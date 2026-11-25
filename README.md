@@ -17,7 +17,7 @@ The checks today run ruff, mypy in strict mode, pytest, `make glue39` and the Te
 
 ## Usage notes
 
-One test reads a list of banned words from the file named in the environment variable `LEDGERPIPE_BANNED_WORDS` and skips when it is not set. `make test` sets the variable to `~/.config/tuzunko/denylist.txt` when that file exists (change it with `make test DENYLIST=<path>`). The CI workflow does not have that file, so CI skips the test, and the test output names the skip reason.
+One test reads a list of banned words from the file named in the environment variable `LEDGERPIPE_BANNED_WORDS` and skips when it is not set. `make test` passes the path given as `DENYLIST=<path>` in `LEDGERPIPE_BANNED_WORDS` and skips the test when no path is given. The CI workflow does not have that file, so CI skips the test, and the test output names the skip reason.
 
 `make glue39` needs uv and a network download of Python 3.9 the first time.
 
