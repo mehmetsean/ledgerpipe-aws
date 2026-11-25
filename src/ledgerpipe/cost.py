@@ -12,7 +12,7 @@ from decimal import (
     localcontext,
 )
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import urlsplit
 
 LABEL = "Estimate from a dated price file and local usage. Not a bill."
@@ -348,3 +348,22 @@ def as_text(result: CostEstimate) -> str:
             f"fixed monthly {item.name}: {_shown_amount(item.cost)} USD per month"
         )
     return "\n".join(rows)
+
+
+def _row(item: CostItem) -> dict[str, str]:
+    return {
+        "name": item.name,
+        "quantity": f"{item.quantity:f}",
+        "unit": item.unit,
+        "cost": _shown_amount(item.cost),
+    }
+
+
+def as_dict(result: CostEstimate) -> dict[str, Any]:
+    return {
+        "label": result.label,
+        "items": [_row(item) for item in result.items],
+        "fixed_monthly": [_row(item) for item in result.fixed_monthly],
+        "run_total": _shown_amount(result.run_total),
+        "currency": "USD",
+    }

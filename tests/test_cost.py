@@ -19,6 +19,7 @@ from ledgerpipe.cost import (
     PriceLine,
     Prices,
     RunUsage,
+    as_dict,
     as_text,
     estimate,
     load_prices,
@@ -194,6 +195,40 @@ def test_regression_hand_computed_total():
         "run total: 0.0145281494 USD",
         "fixed monthly kms_key: 1.0000000000 USD per month",
     ]
+
+
+def test_as_dict_holds_the_hand_computed_values_as_text():
+    result = estimate(
+        usage(
+            lambda_gb_seconds=Decimal("12.5"),
+            lambda_requests=3000,
+            sfn_transitions=40,
+            glue_dpu_seconds=Decimal(90),
+            athena_bytes=[5000000, 52428801],
+            s3_puts=200,
+            s3_gets=1000,
+        ),
+        PRICES,
+    )
+
+    def row(name, quantity, unit, cost):
+        return {"name": name, "quantity": quantity, "unit": unit, "cost": cost}
+
+    assert as_dict(result) == {
+        "label": "Estimate from a dated price file and local usage. Not a bill.",
+        "items": [
+            row("lambda_gb_seconds", "12.5", "GB-second", "0.0002083338"),
+            row("lambda_requests", "3000", "request", "0.0006000000"),
+            row("sfn_transitions", "40", "transition", "0.0010000000"),
+            row("glue_dpu_seconds", "90", "DPU-second", "0.0110000000"),
+            row("athena_bytes", "63963136", "byte", "0.0003198157"),
+            row("s3_puts", "200", "request", "0.0010000000"),
+            row("s3_gets", "1000", "request", "0.0004000000"),
+        ],
+        "fixed_monthly": [row("kms_key", "1", "key-month", "1.0000000000")],
+        "run_total": "0.0145281494",
+        "currency": "USD",
+    }
 
 
 def test_as_text_rounds_half_up_not_half_even():
