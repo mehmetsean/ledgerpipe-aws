@@ -1,3 +1,4 @@
+import csv
 import io
 import runpy
 import sys
@@ -95,7 +96,26 @@ def test_bad_table_uploads_nothing(aws, files, capsys):
     put_bronze(aws, files, changes={"vendors": b"wrong,header\n1,2\n"})
     assert main(argv()) == 1
     assert aws.keys(LAKE, "silver/") == []
-    assert capsys.readouterr().err.startswith("transform failed: vendors line 1")
+    assert capsys.readouterr().err == "transform failed: vendors line 1\n"
+
+
+def test_error_text_has_no_cell_values(aws, files, capsys):
+    rows = list(csv.reader(io.StringIO(files["journal_lines"].decode("utf-8"))))
+    column = rows[0].index("debit_cents")
+    rows[1][column] = "SECRET99"
+    out = io.StringIO()
+    csv.writer(out, lineterminator="\n").writerows(rows)
+    put_bronze(aws, files, changes={"journal_lines": out.getvalue().encode("utf-8")})
+    assert main(argv()) == 1
+    assert capsys.readouterr().err == "transform failed: journal_lines.debit_cents\n"
+
+
+def test_report_bucket_must_be_the_lake_bucket(aws, monkeypatch, capsys):
+    monkeypatch.setenv("LAKE_BUCKET", "other-bucket")
+    assert main(argv()) == 1
+    assert capsys.readouterr().err == (
+        f"transform failed: report_bucket {LAKE!r} is not the lake bucket\n"
+    )
 
 
 def test_missing_bronze_file_fails(aws, files, capsys):

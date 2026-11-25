@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -46,6 +47,9 @@ def _run(args: argparse.Namespace) -> None:
     if not BATCH_ID.fullmatch(batch_id):
         raise TransformError(f"batch_id {batch_id[:80]!r} must match [a-z0-9-]{{1,40}}")
     bucket = args.report_bucket
+    wanted = os.environ.get("LAKE_BUCKET", "")
+    if wanted and bucket != wanted:
+        raise TransformError(f"report_bucket {bucket[:80]!r} is not the lake bucket")
     s3 = get_client("s3")
     with tempfile.TemporaryDirectory() as work:
         made = []
@@ -67,7 +71,8 @@ def main(argv: Sequence[str]) -> int:
     try:
         _run(args)
     except (LandingError, TransformError) as error:
-        print(f"transform failed: {str(error)[:MAX_ERROR]}", file=sys.stderr)
+        where = str(error).split(": ", 1)[0][:MAX_ERROR]
+        print(f"transform failed: {where}", file=sys.stderr)
         return 1
     except ClientError as error:
         print(f"transform failed: {aws_failure(error)}", file=sys.stderr)

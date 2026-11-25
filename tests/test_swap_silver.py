@@ -90,19 +90,41 @@ def test_previous_locations_are_returned(aws, glue):
     )
 
 
+def keys_without(batch_id, periods, skipped):
+    skip = [f"period={p}/" for p in skipped]
+    return sorted(
+        k for k in silver_keys(batch_id, periods) if not any(x in k for x in skip)
+    )
+
+
 def test_second_batch_supersedes_the_first(aws, glue):
     land(aws, ONE)
     handler(event(ONE), None)
-    land(aws, TWO, PERIODS[:2])
+    land(aws, TWO)
     result = handler(event(TWO), None)
     old = silver_keys(ONE, PERIODS)
     assert tagged_keys(aws) == sorted(old)
     assert result["tagged"] == len(old)
     assert tag_set(aws, old[0]) == {"superseded": "true"}
-    for key in silver_keys(TWO, PERIODS[:2]):
+    for key in silver_keys(TWO, PERIODS):
         assert tag_set(aws, key) == {}
-    expected = want_locations(TWO, PERIODS)
+    assert glue.locations() == want_locations(TWO, PERIODS)
+
+
+def test_period_missing_from_the_new_batch_is_left_alone(aws, glue):
+    land(aws, ONE)
+    handler(event(ONE), None)
+    land(aws, TWO, ["2026-01"])
+    result = handler(event(TWO), None)
+    expected = want_locations(ONE, PERIODS)
+    expected["2026-01"] = want_locations(TWO, ["2026-01"])["2026-01"]
     assert glue.locations() == expected
+    wanted = keys_without(ONE, PERIODS, ["2026-02", "2026-03"])
+    assert tagged_keys(aws) == wanted
+    assert result["tagged"] == len(wanted)
+    assert result["previous"]["journal_lines"] == [
+        want_locations(ONE, PERIODS)["2026-01"]
+    ]
 
 
 def test_table_input_keeps_the_table_fields(aws, glue):
@@ -147,14 +169,6 @@ def test_more_than_one_hundred_partitions_use_several_calls(aws, glue):
     assert glue.locations() == want_locations(TWO, periods)
 
 
-def test_partition_missing_from_the_new_batch_points_at_the_new_batch(aws, glue):
-    land(aws, ONE)
-    handler(event(ONE), None)
-    land(aws, TWO, ["2026-01"])
-    handler(event(TWO), None)
-    assert glue.locations() == want_locations(TWO, PERIODS)
-
-
 def test_old_location_inside_the_new_prefix_is_not_tagged(aws, glue):
     land(aws, ONE)
     handler(event(ONE), None)
@@ -168,12 +182,14 @@ def test_old_location_inside_the_new_prefix_is_not_tagged(aws, glue):
 
 def test_location_without_a_slash_is_accepted(aws, glue):
     land(aws, ONE)
-    glue.tables["vendors"]["StorageDescriptor"]["Location"] = f"s3://{LAKE}/silver/old"
-    aws.s3.put_object(Bucket=LAKE, Key="silver/old/a.parquet", Body=b"x")
-    aws.s3.put_object(Bucket=LAKE, Key="silver/older/b.parquet", Body=b"x")
+    glue.tables["vendors"]["StorageDescriptor"]["Location"] = (
+        f"s3://{LAKE}/silver/vendors/old"
+    )
+    aws.s3.put_object(Bucket=LAKE, Key="silver/vendors/old/a.parquet", Body=b"x")
+    aws.s3.put_object(Bucket=LAKE, Key="silver/vendors/older/b.parquet", Body=b"x")
     result = handler(event(ONE), None)
-    assert tagged_keys(aws) == ["silver/old/a.parquet"]
-    assert result["previous"]["vendors"] == [f"s3://{LAKE}/silver/old"]
+    assert tagged_keys(aws) == ["silver/vendors/old/a.parquet"]
+    assert result["previous"]["vendors"] == [f"s3://{LAKE}/silver/vendors/old"]
 
 
 def test_missing_silver_data_changes_nothing(aws, glue):
@@ -207,8 +223,29 @@ def test_old_location_outside_the_lake_changes_nothing(aws, glue):
     glue.tables["ap_payments"]["StorageDescriptor"]["Location"] = "s3://elsewhere/x/"
     with pytest.raises(
         HandlerError,
-        match=exact("location 's3://elsewhere/x/' is not in the lake bucket"),
+        match=exact(
+            f"location 's3://elsewhere/x/' is not under s3://{LAKE}/silver/ap_payments/"
+        ),
     ):
+        handler(event(ONE), None)
+    assert glue.writes() == []
+
+
+def test_old_location_in_another_table_changes_nothing(aws, glue):
+    land(aws, ONE)
+    other = f"s3://{LAKE}/silver/vendors/batch_id=old/"
+    glue.tables["ap_payments"]["StorageDescriptor"]["Location"] = other
+    message = f"location {other!r} is not under s3://{LAKE}/silver/ap_payments/"
+    with pytest.raises(HandlerError, match=exact(message)):
+        handler(event(ONE), None)
+    assert glue.writes() == []
+
+
+def test_old_location_in_another_folder_changes_nothing(aws, glue):
+    land(aws, ONE)
+    other = f"s3://{LAKE}/bronze/vendors/"
+    glue.tables["vendors"]["StorageDescriptor"]["Location"] = other
+    with pytest.raises(HandlerError, match="is not under"):
         handler(event(ONE), None)
     assert glue.writes() == []
 
@@ -315,6 +352,24 @@ def test_lake_bucket_must_match_the_environment(aws, glue):
         handler(bad, None)
 
 
+def test_environment_variable_is_required(aws, glue, monkeypatch):
+    monkeypatch.delenv("LANDING_BUCKET")
+    with pytest.raises(
+        HandlerError, match=exact("environment variable LANDING_BUCKET is not set")
+    ):
+        handler(event(ONE), None)
+
+
+def test_same_bucket_twice_is_refused(aws, glue, monkeypatch):
+    monkeypatch.setenv("LANDING_BUCKET", LAKE)
+    bad = {**event(ONE), "landing_bucket": LAKE}
+    with pytest.raises(
+        HandlerError,
+        match=exact("landing_bucket and report_bucket must be different buckets"),
+    ):
+        handler(bad, None)
+
+
 def test_missing_field_is_refused(aws, glue):
     bad = {"batch_id": ONE, "report_bucket": LAKE}
     with pytest.raises(
@@ -354,4 +409,6 @@ def test_every_partition_points_at_the_latest_batch(glue, first, second):
     handler(event(ONE), None)
     land(glue.aws, TWO, sorted(second))
     handler(event(TWO), None)
-    assert glue.locations() == want_locations(TWO, first | second)
+    expected = want_locations(ONE, first)
+    expected.update(want_locations(TWO, second))
+    assert glue.locations() == expected

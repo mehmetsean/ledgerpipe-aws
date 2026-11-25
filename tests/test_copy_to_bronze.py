@@ -132,6 +132,24 @@ def test_lake_bucket_must_match_the_environment(aws):
         handler(bad, None)
 
 
+def test_environment_variable_is_required(aws, monkeypatch):
+    monkeypatch.delenv("LAKE_BUCKET")
+    with pytest.raises(
+        HandlerError, match=exact("environment variable LAKE_BUCKET is not set")
+    ):
+        handler(event(), None)
+
+
+def test_same_bucket_twice_is_refused(aws, monkeypatch):
+    monkeypatch.setenv("LANDING_BUCKET", LAKE)
+    bad = {**event(), "landing_bucket": LAKE}
+    with pytest.raises(
+        HandlerError,
+        match=exact("landing_bucket and report_bucket must be different buckets"),
+    ):
+        handler(bad, None)
+
+
 def test_missing_field_is_refused(aws):
     bad = {"batch_id": BATCH, "landing_bucket": LANDING}
     with pytest.raises(

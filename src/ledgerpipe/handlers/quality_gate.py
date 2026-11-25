@@ -7,14 +7,11 @@ from botocore.exceptions import ClientError
 
 from ledgerpipe.handlers.clients import get_client
 from ledgerpipe.handlers.common import (
-    HandlerError,
     QualityCounts,
     aws_failure,
-    check_batch_id,
-    check_bucket,
+    check_run_event,
     list_keys,
     put_json,
-    text_field,
 )
 from ledgerpipe.landing import LandingError, read_table
 from ledgerpipe.quality import CheckResult, is_blocking, run_checks
@@ -82,20 +79,6 @@ def _reject(s3: Any, bucket: str, batch_id: str, prefix: str, keys: list[str]) -
     return target
 
 
-def _event(event: Mapping[str, Any]) -> QualityEvent:
-    if not isinstance(event, Mapping):
-        raise HandlerError("event must be an object")
-    return {
-        "batch_id": check_batch_id(text_field(event, "batch_id")),
-        "landing_bucket": check_bucket(
-            "landing_bucket", text_field(event, "landing_bucket"), "LANDING_BUCKET"
-        ),
-        "report_bucket": check_bucket(
-            "report_bucket", text_field(event, "report_bucket"), "LAKE_BUCKET"
-        ),
-    }
-
-
 def handler(event: Mapping[str, Any], context: object) -> QualityResult:
     try:
         return _run(event)
@@ -104,7 +87,7 @@ def handler(event: Mapping[str, Any], context: object) -> QualityResult:
 
 
 def _run(event: Mapping[str, Any]) -> QualityResult:
-    want = _event(event)
+    want = check_run_event(event)
     batch_id = want["batch_id"]
     bucket = want["landing_bucket"]
     s3 = get_client("s3")

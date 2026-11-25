@@ -43,12 +43,12 @@ def _slash(location: str) -> str:
     return location if location.endswith("/") else location + "/"
 
 
-def _old_key(lake: str, location: str) -> str:
-    start = f"s3://{lake}/"
+def _old_key(lake: str, table: str, location: str) -> str:
+    start = f"s3://{lake}/silver/{table}/"
     place = _slash(location)
     if not place.startswith(start):
-        raise HandlerError(f"location {shown(location)} is not in the lake bucket")
-    return place[len(start) :]
+        raise HandlerError(f"location {shown(location)} is not under {start}")
+    return place[len(f"s3://{lake}/") :]
 
 
 def _periods(keys: list[str], prefix: str) -> list[str]:
@@ -107,7 +107,7 @@ def _partition_calls(
     creates: list[Any] = []
     updates: list[Any] = []
     old: list[str] = []
-    for period in sorted(set(periods) | set(existing)):
+    for period in periods:
         new = f"s3://{lake}/{prefix}period={period}/"
         if period not in existing:
             sd = {**found["StorageDescriptor"], "Location": new}
@@ -134,10 +134,10 @@ def _apply(glue: Any, calls: list[Call]) -> None:
             raise HandlerError(f"Glue {name} failed for {len(errors)} partitions")
 
 
-def _tag(s3: Any, lake: str, old: list[str], new_prefix: str) -> int:
+def _tag(s3: Any, lake: str, table: str, old: list[str], new_prefix: str) -> int:
     count = 0
     for location in old:
-        start = _old_key(lake, location)
+        start = _old_key(lake, table, location)
         if new_prefix.startswith(start) or start.startswith(new_prefix):
             continue
         for key in list_keys(s3, lake, start):
@@ -172,12 +172,12 @@ def _run(event: Mapping[str, Any]) -> SwapResult:
         else:
             calls, old = _plain_calls(found, f"s3://{lake}/{prefix}")
         for location in old:
-            _old_key(lake, location)
+            _old_key(lake, table, location)
         plans.append((table, calls, old))
     previous: dict[str, list[str]] = {}
     tagged = 0
     for table, calls, old in plans:
         _apply(glue, calls)
-        tagged += _tag(s3, lake, old, prefixes[table])
+        tagged += _tag(s3, lake, table, old, prefixes[table])
         previous[table] = old
     return {"batch_id": batch_id, "previous": previous, "tagged": tagged}

@@ -62,7 +62,9 @@ def is_missing(error: Any) -> bool:
 
 def check_bucket(name: str, value: str, variable: str) -> str:
     wanted = os.environ.get(variable, "")
-    if wanted and value != wanted:
+    if not wanted:
+        raise HandlerError(f"environment variable {variable} is not set")
+    if value != wanted:
         raise HandlerError(f"{name} {shown(value)} is not the configured bucket")
     return value
 
@@ -75,7 +77,7 @@ def aws_failure(error: ClientError) -> HandlerError:
 
 def check_run_event(event: Mapping[str, Any]) -> RunEvent:
     data = need_mapping(event, "event")
-    return {
+    found: RunEvent = {
         "batch_id": check_batch_id(text_field(data, "batch_id")),
         "landing_bucket": check_bucket(
             "landing_bucket", text_field(data, "landing_bucket"), "LANDING_BUCKET"
@@ -84,6 +86,9 @@ def check_run_event(event: Mapping[str, Any]) -> RunEvent:
             "report_bucket", text_field(data, "report_bucket"), "LAKE_BUCKET"
         ),
     }
+    if found["landing_bucket"] == found["report_bucket"]:
+        raise HandlerError("landing_bucket and report_bucket must be different buckets")
+    return found
 
 
 def list_keys(s3: Any, bucket: str, prefix: str) -> list[str]:
