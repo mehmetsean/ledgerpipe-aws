@@ -24,6 +24,7 @@ dev = [
     "pyarrow==26.0.1",
     "duckdb==2.0.1",
     "sqlglot==30.35.0",
+    "pandas==3.1.1",
     "synthbiz @ git+https://github.com/mehmetsean/synthbiz@e60de623bba11135dac1794a8e883bcc9b02face",
 ]
 
