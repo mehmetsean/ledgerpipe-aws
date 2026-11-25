@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Terraform for four buckets, one rotating key, the Glue catalog (ten bronze and ten silver tables from `ledgerpipe.schema`) and the `ledgerpipe` Athena workgroup, with `terraform test` using mock providers, a schema drift test, the targets `tf-fmt`, `tf-validate`, `tf-test` and `tf-catalog-check`, a CI job and `docs/iam.md`. Never applied to an account.
 - State machine file, ASL loader, checker and walker (`asl.py`), step helpers (`steps.py`), the Airflow DAG file and `docs/orchestration.md`. The loader fills placeholders in one pass, escapes text values as JSON, reads the file without following links and limits it to 1 MiB. The walker enters Map item processors and follows the first matching Catch rule. The DAG test runs with `make airflow-check`.
 
 - Lambda handlers `on_landing`, `quality_gate` and `run_report` with a client factory, tested with moto S3 and Step Functions (never run on real AWS). moto is now pinned with the `stepfunctions` extra.

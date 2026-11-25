@@ -1,6 +1,6 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: early build. Built so far: the three handlers (tested with moto only), `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, `asl.py` with `steps.py`, the state machine template, the Airflow DAG file, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
+Status: early build. Built so far: the three handlers (tested with moto only), `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, `asl.py` with `steps.py`, the state machine template, the Airflow DAG file, the Terraform for the buckets, the key, the catalog and the Athena workgroup, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
 
 ## Problem
 
@@ -16,13 +16,13 @@ ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. P
 
 ## Planned scope (v0.1)
 
-1. Terraform (required_version >= 1.7 for mock providers; AWS and archive providers pinned at build time):
-   - S3 buckets: `landing`, `lake` (bronze and silver prefixes), `athena-results`, `access-logs`. Public access blocked, versioning on, SSE-KMS with one customer managed key with rotation, TLS-only bucket policies, lifecycle rules that expire noncurrent object versions, objects tagged `superseded=true` expire 7 days after the object was created, and old query results. No other rule expires a batch prefix by age.
-   - Glue catalog: databases `ledger_bronze`, `ledger_silver`, `ledger_gold`; one table per synthbiz table in bronze (CSV) and silver (Parquet).
+1. Terraform (required_version >= 1.7 for mock providers; AWS provider pinned at build time; the archive provider is planned to be added with the Lambda packages):
+   - Built, never applied: S3 buckets `landing`, `lake` (bronze and silver prefixes), `athena-results`, `access-logs`. Public access blocked, versioning on, SSE-KMS with one customer managed key with rotation (`access-logs` uses SSE-S3, see docs/design.md), TLS-only bucket policies (TLS 1.2 or newer), `BucketOwnerEnforced` ownership, lifecycle rules that expire noncurrent object versions, objects tagged `superseded=true` expire 7 days after the object was created, and old query results. No other rule expires a batch prefix by age.
+   - Built, never applied: Glue catalog, databases `ledger_bronze`, `ledger_silver`, `ledger_gold`; one table per synthbiz table in bronze (CSV) and silver (Parquet).
    - Glue job `ledgerpipe-transform` (Python shell type, Python 3.9): bronze CSV to silver Parquet.
-   - Athena workgroup `ledgerpipe` with enforced settings, encrypted result location and a bytes-scanned cutoff per query.
+   - Built, never applied: Athena workgroup `ledgerpipe` with enforced settings, encrypted result location and a bytes-scanned cutoff per query.
    - Airflow DAG file `dags/ledgerpipe_run.py` (built, not deployed; its tasks call helpers in `src/ledgerpipe` that compute locations, and the real work is in the handlers; it is tested offline, see Tests).
-   - Lambda functions: `on_landing` (trigger), `quality_gate`, `run_report`, and two planned functions that the state machine already names, `copy_to_bronze` and `swap_silver`. Standard library plus boto3 and botocore, zipped with the archive provider. The package relies on the boto3 copy in the Lambda Python runtime, minimum Python 3.12.
+   - Lambda functions: `on_landing` (trigger), `quality_gate`, `run_report`, and two planned functions that the state machine already names, `copy_to_bronze` and `swap_silver`. Standard library plus boto3 and botocore, planned to be zipped with the archive provider. The package relies on the boto3 copy in the Lambda Python runtime, minimum Python 3.12.
    - EventBridge: S3 EventBridge notifications on `landing`; one rule matching `manifest.json` object creation, target `on_landing`.
    - Step Functions state machine `ledgerpipe-run` (ASL JSON from a template file; the file is built, the Terraform that deploys it is planned).
    - IAM: one role per function, job and state machine; policies built with `aws_iam_policy_document`, naming exact bucket prefixes, table ARNs and function ARNs. No `*` action and no `*` resource except where an AWS API accepts no resource ARN; each such case is listed with a reason in docs/iam.md.
@@ -73,7 +73,7 @@ Each item is a design decision for planned behavior, not built behavior.
 - Load pattern. (a) Overwrite silver in place: readers can see a half-written table. (b) Chosen: write a new batch prefix, then swap the Glue table location; the old prefix is planned to stay until the lifecycle rule removes it. Rollback is planned as a sequence, not one call: one `UpdateTable` per unpartitioned silver table, and for `journal_lines`, which is partitioned by `period`, `BatchUpdatePartition` with at most 100 entries per call, so ceil(P / 100) calls for P partitions, then `DeleteObjectTagging` for each object of the restored prefix so the lifecycle rule keeps it. The sequence is not atomic: a reader between two calls can see a mix of batches. The IAM role for the swap and rollback needs `glue:UpdateTable`, `glue:BatchUpdatePartition`, `glue:BatchCreatePartition`, `glue:GetPartitions`, `s3:PutObjectTagging` and `s3:DeleteObjectTagging`, scoped to the silver table ARNs and the lake prefix, and listed in docs/iam.md. Rollback window: the lifecycle rule is planned to expire objects tagged `superseded=true` in the old prefix of every unpartitioned silver table and of the `journal_lines` partitions 7 days after the object was created (S3 counts the age from creation, not from the tag), so a batch superseded more than 7 days after it was written has about zero rollback window. `run_report` is planned to record the earliest expiry date of the old prefix. After the window, the only way back is to re-run the old batch from landing.
 - Gold. (a) Materialized Parquet: one more job to run. (b) Chosen: Athena views over silver. The same SQL files run in DuckDB for the tests. Views are created by the state machine, not Terraform.
 - Encryption. (a) SSE-S3: no separate key charge (the KMS price is at https://aws.amazon.com/kms/pricing/). (b) Chosen: one customer managed KMS key with rotation; its fixed monthly charge is part of the cost note.
-- Bronze CSV catalog tables. Embedded newlines are risky in CSV catalog tables, so bronze tables are planned to be for lineage and to exclude free-text fields (`memo`); silver is the query layer.
+- Bronze CSV catalog tables. They list every column, `memo` included, because the CSV SerDe maps columns by position. The SerDe cannot read embedded newlines in a quoted value, so a `memo` with a newline is read wrongly; bronze is for lineage and silver is the query layer.
 - Money stays in integer cents through silver and in the gold views built so far.
 
 ## Modules and typed public APIs (src/ledgerpipe/)
@@ -139,7 +139,7 @@ Output: docs/benchmark.md with the table, machine line and exact commands.
 
 ## CI
 
-One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest and `make glue39` on every push to main and every pull request (built); the same checks run locally with `make all`. It is planned to run the same commands as `make all` as it grows: pytest with coverage, the DuckDB proof, terraform fmt, validate and test, tflint, checkov, and the benchmark in quick mode (equality only). Tool versions (Terraform, tflint, ruleset, checkov, Python) are planned to be pinned in one file and checked by `make all`. Python setup uses uv.
+One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest and `make glue39` on every push to main and every pull request (built); the same checks run locally with `make all`. The workflow also has a terraform job (fmt, validate, test; built). It is planned to run the same commands as `make all` as it grows: pytest with coverage, the DuckDB proof, tflint, checkov, and the benchmark in quick mode (equality only). Tool versions (Terraform, tflint, ruleset, checkov, Python) are planned to be pinned in one file and checked by `make all`. Python setup uses uv.
 
 ## Planned module order
 
@@ -163,7 +163,7 @@ See docs/adr.
 
 ## Repo layout
 
-Target layout. Only `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests exist today.
+Target layout. Only `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/tests/`, `docs/iam.md`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests exist today.
 
 ```
 dags/                  ledgerpipe_run.py (Airflow, not deployed)

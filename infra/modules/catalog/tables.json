@@ -1,0 +1,695 @@
+{
+  "bronze": [
+    {
+      "name": "chart_of_accounts",
+      "columns": [
+        {
+          "name": "account_id",
+          "type": "string"
+        },
+        {
+          "name": "account_name",
+          "type": "string"
+        },
+        {
+          "name": "account_type",
+          "type": "string"
+        },
+        {
+          "name": "normal_balance",
+          "type": "string"
+        },
+        {
+          "name": "role",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "journal_lines",
+      "columns": [
+        {
+          "name": "line_id",
+          "type": "string"
+        },
+        {
+          "name": "je_id",
+          "type": "string"
+        },
+        {
+          "name": "line_no",
+          "type": "string"
+        },
+        {
+          "name": "posting_date",
+          "type": "string"
+        },
+        {
+          "name": "period",
+          "type": "string"
+        },
+        {
+          "name": "account_id",
+          "type": "string"
+        },
+        {
+          "name": "debit_cents",
+          "type": "string"
+        },
+        {
+          "name": "credit_cents",
+          "type": "string"
+        },
+        {
+          "name": "memo",
+          "type": "string"
+        },
+        {
+          "name": "source_type",
+          "type": "string"
+        },
+        {
+          "name": "source_id",
+          "type": "string"
+        },
+        {
+          "name": "created_by",
+          "type": "string"
+        },
+        {
+          "name": "approved_by",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "vendors",
+      "columns": [
+        {
+          "name": "vendor_id",
+          "type": "string"
+        },
+        {
+          "name": "vendor_name",
+          "type": "string"
+        },
+        {
+          "name": "category",
+          "type": "string"
+        },
+        {
+          "name": "terms_days",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "ap_invoices",
+      "columns": [
+        {
+          "name": "invoice_id",
+          "type": "string"
+        },
+        {
+          "name": "vendor_id",
+          "type": "string"
+        },
+        {
+          "name": "invoice_number",
+          "type": "string"
+        },
+        {
+          "name": "invoice_date",
+          "type": "string"
+        },
+        {
+          "name": "due_date",
+          "type": "string"
+        },
+        {
+          "name": "amount_cents",
+          "type": "string"
+        },
+        {
+          "name": "expense_account_id",
+          "type": "string"
+        },
+        {
+          "name": "je_id",
+          "type": "string"
+        },
+        {
+          "name": "created_by",
+          "type": "string"
+        },
+        {
+          "name": "approved_by",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "ap_payments",
+      "columns": [
+        {
+          "name": "payment_id",
+          "type": "string"
+        },
+        {
+          "name": "vendor_id",
+          "type": "string"
+        },
+        {
+          "name": "invoice_id",
+          "type": "string"
+        },
+        {
+          "name": "payment_date",
+          "type": "string"
+        },
+        {
+          "name": "amount_cents",
+          "type": "string"
+        },
+        {
+          "name": "method",
+          "type": "string"
+        },
+        {
+          "name": "je_id",
+          "type": "string"
+        },
+        {
+          "name": "created_by",
+          "type": "string"
+        },
+        {
+          "name": "approved_by",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "customers",
+      "columns": [
+        {
+          "name": "customer_id",
+          "type": "string"
+        },
+        {
+          "name": "customer_name",
+          "type": "string"
+        },
+        {
+          "name": "terms_days",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "ar_invoices",
+      "columns": [
+        {
+          "name": "invoice_id",
+          "type": "string"
+        },
+        {
+          "name": "customer_id",
+          "type": "string"
+        },
+        {
+          "name": "invoice_number",
+          "type": "string"
+        },
+        {
+          "name": "invoice_date",
+          "type": "string"
+        },
+        {
+          "name": "due_date",
+          "type": "string"
+        },
+        {
+          "name": "amount_cents",
+          "type": "string"
+        },
+        {
+          "name": "je_id",
+          "type": "string"
+        },
+        {
+          "name": "created_by",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "ar_receipts",
+      "columns": [
+        {
+          "name": "receipt_id",
+          "type": "string"
+        },
+        {
+          "name": "customer_id",
+          "type": "string"
+        },
+        {
+          "name": "invoice_id",
+          "type": "string"
+        },
+        {
+          "name": "receipt_date",
+          "type": "string"
+        },
+        {
+          "name": "amount_cents",
+          "type": "string"
+        },
+        {
+          "name": "je_id",
+          "type": "string"
+        },
+        {
+          "name": "created_by",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "bank_transactions",
+      "columns": [
+        {
+          "name": "bank_txn_id",
+          "type": "string"
+        },
+        {
+          "name": "bank_date",
+          "type": "string"
+        },
+        {
+          "name": "amount_cents",
+          "type": "string"
+        },
+        {
+          "name": "ref_type",
+          "type": "string"
+        },
+        {
+          "name": "ref_id",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "reconciling_items",
+      "columns": [
+        {
+          "name": "month_end",
+          "type": "string"
+        },
+        {
+          "name": "item_type",
+          "type": "string"
+        },
+        {
+          "name": "ref_type",
+          "type": "string"
+        },
+        {
+          "name": "ref_id",
+          "type": "string"
+        },
+        {
+          "name": "gl_date",
+          "type": "string"
+        },
+        {
+          "name": "bank_date",
+          "type": "string"
+        },
+        {
+          "name": "amount_cents",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    }
+  ],
+  "silver": [
+    {
+      "name": "chart_of_accounts",
+      "columns": [
+        {
+          "name": "account_id",
+          "type": "string"
+        },
+        {
+          "name": "account_name",
+          "type": "string"
+        },
+        {
+          "name": "account_type",
+          "type": "string"
+        },
+        {
+          "name": "normal_balance",
+          "type": "string"
+        },
+        {
+          "name": "role",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "journal_lines",
+      "columns": [
+        {
+          "name": "line_id",
+          "type": "string"
+        },
+        {
+          "name": "je_id",
+          "type": "string"
+        },
+        {
+          "name": "line_no",
+          "type": "bigint"
+        },
+        {
+          "name": "posting_date",
+          "type": "date"
+        },
+        {
+          "name": "account_id",
+          "type": "string"
+        },
+        {
+          "name": "debit_cents",
+          "type": "bigint"
+        },
+        {
+          "name": "credit_cents",
+          "type": "bigint"
+        },
+        {
+          "name": "memo",
+          "type": "string"
+        },
+        {
+          "name": "source_type",
+          "type": "string"
+        },
+        {
+          "name": "source_id",
+          "type": "string"
+        },
+        {
+          "name": "created_by",
+          "type": "string"
+        },
+        {
+          "name": "approved_by",
+          "type": "string"
+        }
+      ],
+      "partition_keys": [
+        {
+          "name": "period",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "vendors",
+      "columns": [
+        {
+          "name": "vendor_id",
+          "type": "string"
+        },
+        {
+          "name": "vendor_name",
+          "type": "string"
+        },
+        {
+          "name": "category",
+          "type": "string"
+        },
+        {
+          "name": "terms_days",
+          "type": "bigint"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "ap_invoices",
+      "columns": [
+        {
+          "name": "invoice_id",
+          "type": "string"
+        },
+        {
+          "name": "vendor_id",
+          "type": "string"
+        },
+        {
+          "name": "invoice_number",
+          "type": "string"
+        },
+        {
+          "name": "invoice_date",
+          "type": "date"
+        },
+        {
+          "name": "due_date",
+          "type": "date"
+        },
+        {
+          "name": "amount_cents",
+          "type": "bigint"
+        },
+        {
+          "name": "expense_account_id",
+          "type": "string"
+        },
+        {
+          "name": "je_id",
+          "type": "string"
+        },
+        {
+          "name": "created_by",
+          "type": "string"
+        },
+        {
+          "name": "approved_by",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "ap_payments",
+      "columns": [
+        {
+          "name": "payment_id",
+          "type": "string"
+        },
+        {
+          "name": "vendor_id",
+          "type": "string"
+        },
+        {
+          "name": "invoice_id",
+          "type": "string"
+        },
+        {
+          "name": "payment_date",
+          "type": "date"
+        },
+        {
+          "name": "amount_cents",
+          "type": "bigint"
+        },
+        {
+          "name": "method",
+          "type": "string"
+        },
+        {
+          "name": "je_id",
+          "type": "string"
+        },
+        {
+          "name": "created_by",
+          "type": "string"
+        },
+        {
+          "name": "approved_by",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "customers",
+      "columns": [
+        {
+          "name": "customer_id",
+          "type": "string"
+        },
+        {
+          "name": "customer_name",
+          "type": "string"
+        },
+        {
+          "name": "terms_days",
+          "type": "bigint"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "ar_invoices",
+      "columns": [
+        {
+          "name": "invoice_id",
+          "type": "string"
+        },
+        {
+          "name": "customer_id",
+          "type": "string"
+        },
+        {
+          "name": "invoice_number",
+          "type": "string"
+        },
+        {
+          "name": "invoice_date",
+          "type": "date"
+        },
+        {
+          "name": "due_date",
+          "type": "date"
+        },
+        {
+          "name": "amount_cents",
+          "type": "bigint"
+        },
+        {
+          "name": "je_id",
+          "type": "string"
+        },
+        {
+          "name": "created_by",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "ar_receipts",
+      "columns": [
+        {
+          "name": "receipt_id",
+          "type": "string"
+        },
+        {
+          "name": "customer_id",
+          "type": "string"
+        },
+        {
+          "name": "invoice_id",
+          "type": "string"
+        },
+        {
+          "name": "receipt_date",
+          "type": "date"
+        },
+        {
+          "name": "amount_cents",
+          "type": "bigint"
+        },
+        {
+          "name": "je_id",
+          "type": "string"
+        },
+        {
+          "name": "created_by",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "bank_transactions",
+      "columns": [
+        {
+          "name": "bank_txn_id",
+          "type": "string"
+        },
+        {
+          "name": "bank_date",
+          "type": "date"
+        },
+        {
+          "name": "amount_cents",
+          "type": "bigint"
+        },
+        {
+          "name": "ref_type",
+          "type": "string"
+        },
+        {
+          "name": "ref_id",
+          "type": "string"
+        }
+      ],
+      "partition_keys": []
+    },
+    {
+      "name": "reconciling_items",
+      "columns": [
+        {
+          "name": "month_end",
+          "type": "date"
+        },
+        {
+          "name": "item_type",
+          "type": "string"
+        },
+        {
+          "name": "ref_type",
+          "type": "string"
+        },
+        {
+          "name": "ref_id",
+          "type": "string"
+        },
+        {
+          "name": "gl_date",
+          "type": "date"
+        },
+        {
+          "name": "bank_date",
+          "type": "date"
+        },
+        {
+          "name": "amount_cents",
+          "type": "bigint"
+        }
+      ],
+      "partition_keys": []
+    }
+  ]
+}
