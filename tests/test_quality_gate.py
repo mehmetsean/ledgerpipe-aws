@@ -191,17 +191,32 @@ def test_stale_cleanup_follows_every_page(aws, files):
 def test_stream_is_closed_when_reading_fails(aws, files):
     aws.upload(BATCH, files)
     streams = []
+    closed = []
+    real = aws.s3.get_object
+
+    def spy(**kwargs):
+        response = real(**kwargs)
+        body = response["Body"]
+        original = body.close
+
+        def close():
+            closed.append(len(streams))
+            original()
+
+        body.close = close
+        return response
 
     def broken(stream, table):
         streams.append(stream)
         raise LandingError("broken")
         yield {}
 
-    with mock.patch("ledgerpipe.handlers.quality_gate.read_table", broken):
-        result = handler(event(), None)
+    with mock.patch.object(aws.s3, "get_object", side_effect=spy):
+        with mock.patch("ledgerpipe.handlers.quality_gate.read_table", broken):
+            result = handler(event(), None)
     assert result["error"] == "broken"
     assert len(streams) == 1
-    assert streams[0].closed is True
+    assert closed == [1]
 
 
 def test_long_read_error_is_cut_in_the_report(aws, files):
