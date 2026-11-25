@@ -223,7 +223,17 @@ def test_memory_sizes_match_the_terraform():
 
 
 def test_usage_notes_name_the_dpu_share():
-    assert any(f"{flow.GLUE_DPU} DPU" in note for note in flow.USAGE_NOTES)
+    notes = " ".join(flow.USAGE_NOTES)
+    assert f"times {flow.GLUE_DPU} DPU" in notes
+    assert f"minimum seconds in prices.toml times {flow.GLUE_DPU} DPU" in notes
+
+
+def test_accepted_glue_line_bills_the_minimum_at_the_job_capacity(accepted):
+    assert accepted.usage.glue_capacity_dpu == Decimal("0.0625")
+    assert step_seconds(accepted)["Transform"] < 60
+    lines = {line.name: line for line in accepted.report.cost_lines}
+    assert Decimal(lines["glue_dpu_seconds"].quantity) == Decimal("3.75")
+    assert lines["glue_dpu_seconds"].cost == "0.0004583333"
 
 
 def test_accepted_gold_previews(accepted, clean):

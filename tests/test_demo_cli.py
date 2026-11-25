@@ -11,7 +11,7 @@ from ledgerpipe import cost
 
 
 def canned(status):
-    usage = cost.RunUsage(0, 0, 0, 0, [], 0, 0)
+    usage = cost.RunUsage(0, 0, 0, 0, 1, [], 0, 0)
 
     def run_batch(rejected, work):
         assert work.is_dir()

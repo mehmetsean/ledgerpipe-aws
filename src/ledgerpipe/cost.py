@@ -162,6 +162,7 @@ class RunUsage:
     lambda_requests: int
     sfn_transitions: int
     glue_dpu_seconds: Decimal
+    glue_capacity_dpu: Decimal
     athena_bytes: Sequence[int]
     s3_puts: int
     s3_gets: int
@@ -169,6 +170,11 @@ class RunUsage:
     def __post_init__(self) -> None:
         _check_decimal("lambda_gb_seconds", self.lambda_gb_seconds)
         _check_decimal("glue_dpu_seconds", self.glue_dpu_seconds)
+        if _check_decimal("glue_capacity_dpu", self.glue_capacity_dpu) == 0:
+            raise CostError(
+                f"glue_capacity_dpu: must be above zero, got "
+                f"{_shown(self.glue_capacity_dpu)}"
+            )
         for key in ("lambda_requests", "sfn_transitions", "s3_puts", "s3_gets"):
             _check_count(key, getattr(self, key))
         if not isinstance(self.athena_bytes, (list, tuple)):
@@ -293,7 +299,8 @@ def _estimate(usage: RunUsage, prices: Prices) -> CostEstimate:
         context.prec = PRECISION
         glue = Decimal(usage.glue_dpu_seconds)
         if glue > 0:
-            glue = max(glue, prices.glue_dpu_second.minimum)
+            seconds = prices.glue_dpu_second.minimum
+            glue = max(glue, seconds * usage.glue_capacity_dpu)
         line = prices.athena_scan
         billed = sum(
             (

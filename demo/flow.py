@@ -318,7 +318,9 @@ class Run:
         self.con: duckdb.DuckDBPyConnection | None = None
         self.silver_bytes = 0
         self.calls: dict[str, int] = {}
-        self.usage = cost.RunUsage(Decimal(0), 0, 0, Decimal(0), [], 0, 0)
+        self.usage = cost.RunUsage(
+            Decimal(0), 0, 0, Decimal(0), GLUE_DPU, [], 0, 0
+        )
         self.tasks: dict[str, Callable[[], None]] = {
             "QualityGate": self.quality_gate,
             "CopyToBronze": self.copy_to_bronze,
@@ -366,6 +368,7 @@ class Run:
             sfn_transitions=len(path) - inner + inner * queries,
             glue_dpu_seconds=Decimal(_seconds(self.seconds.get("Transform", 0.0)))
             * GLUE_DPU,
+            glue_capacity_dpu=GLUE_DPU,
             athena_bytes=[self.silver_bytes] * queries,
             s3_puts=sum(calls.values()) - gets,
             s3_gets=gets,
@@ -393,6 +396,7 @@ class Run:
                     "lambda_requests": usage.lambda_requests,
                     "sfn_transitions": usage.sfn_transitions,
                     "glue_dpu_seconds": _plain(usage.glue_dpu_seconds),
+                    "glue_capacity_dpu": _plain(usage.glue_capacity_dpu),
                     "athena_bytes": list(usage.athena_bytes),
                     "s3_puts": usage.s3_puts,
                     "s3_gets": usage.s3_gets,
@@ -476,7 +480,8 @@ USAGE_NOTES = (
     "Step Functions transitions: one per state outside the Map in the walked "
     "path, and for each gold file one per state that its Map item passes.",
     "Glue DPU-seconds: the local seconds of the transform times 0.0625 DPU. "
-    "The estimate then applies the minimum billed duration in prices.toml.",
+    "The estimate bills at least the minimum seconds in prices.toml times "
+    "0.0625 DPU.",
     "Athena bytes: no query ran in Athena. Each gold view is counted as one "
     "query that reads every silver Parquet byte, which is an upper bound.",
     "S3 requests: the calls the handlers, the transform and the batch upload "
