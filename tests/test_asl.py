@@ -176,6 +176,16 @@ def test_walk_wildcards_and_uncaught_errors():
         walk(one, {"A": "fail:Other"})
 
 
+def test_walk_states_all_does_not_catch_data_limit_exceeded():
+    with pytest.raises(
+        AslError,
+        match=re.escape(
+            "error 'States.DataLimitExceeded' in state 'A' matches no Catch rule"
+        ),
+    ):
+        walk(good(), {"A": "fail:States.DataLimitExceeded"})
+
+
 def test_walk_inner_fail_error_is_matched_by_the_map_catch():
     defn = real()
     catch = defn["States"]["CreateViews"]["Catch"]
@@ -553,6 +563,37 @@ def test_load_long_value_is_cut(tmp_path: Path):
     assert len(str(info.value)) < 130
 
 
+def test_fill_lists_missing_names_in_sorted_order():
+    with pytest.raises(
+        AslError,
+        match=re.escape("unsubstituted placeholders in definition: ${a}, ${b}, ${c}"),
+    ):
+        asl._fill('["${c}", "${a}", "${b}"]', {}, {})
+
+
+def test_fill_lists_unused_names_in_sorted_order():
+    with pytest.raises(
+        AslError,
+        match=re.escape("substitutions not used in the definition: a, b, c, d"),
+    ):
+        asl._fill("{}", {"c": "1", "a": "2"}, {"d": "3", "b": "4"})
+
+
+def test_fill_cuts_the_message_at_300_characters():
+    names = {f"name_{i:02d}": "v" for i in reversed(range(40))}
+    expected = (
+        "substitutions not used in the definition: name_00, name_01, "
+        "name_02, name_03, name_04, name_05, name_06, name_07, name_0"
+        "8, name_09, name_10, name_11, name_12, name_13, name_14, nam"
+        "e_15, name_16, name_17, name_18, name_19, name_20, name_21, "
+        "name_22, name_23, name_24, name_25, name_26, name_27, name_2"
+    )
+    with pytest.raises(AslError) as info:
+        asl._fill("{}", names, {})
+    assert str(info.value) == expected
+    assert len(expected) == 300
+
+
 PIECES = [
     "{",
     "}",
@@ -780,6 +821,19 @@ def test_validate_retry_rule_edge_values_are_fine():
             "BackoffRate": 1,
         },
         {"ErrorEquals": ["States.ALL"], "BackoffRate": 1.5},
+    ]
+    assert problems(defn) == []
+
+
+def test_validate_catch_rule_ignores_retry_only_fields():
+    defn = good()
+    defn["States"]["A"]["Catch"] = [
+        {
+            "ErrorEquals": ["States.ALL"],
+            "Next": "F",
+            "IntervalSeconds": 0,
+            "BackoffRate": 0.5,
+        }
     ]
     assert problems(defn) == []
 
