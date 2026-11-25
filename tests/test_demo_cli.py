@@ -1,3 +1,4 @@
+import errno
 import os
 import runpy
 import sys
@@ -14,7 +15,7 @@ def canned(status):
 
     def run_batch(rejected, work):
         assert work.is_dir()
-        return flow.LocalRun(sample(status=status), usage, None)
+        return flow.LocalRun(sample(status=status), usage, None, "0.100")
 
     return run_batch
 
@@ -143,6 +144,37 @@ def test_main_reports_a_refused_output_path(tmp_path, monkeypatch, capsys):
     assert (
         capsys.readouterr().err == f"error: {str(tmp_path)!r} is not a regular file\n"
     )
+
+
+@pytest.mark.parametrize(
+    "parts, code",
+    [(("report.html",), errno.EEXIST), (("sub", "report.html"), errno.ENOTDIR)],
+)
+def test_main_reports_an_output_path_under_a_file(
+    tmp_path, monkeypatch, capsys, parts, code
+):
+    monkeypatch.setattr(flow, "run_batch", canned("succeeded"))
+    blocker = tmp_path / "file.txt"
+    blocker.write_text("keep", encoding="utf-8")
+    out = blocker.joinpath(*parts)
+    assert run_local.main(["--out", str(out)]) == 2
+    captured = capsys.readouterr()
+    reason = os.strerror(code)
+    assert captured.err == f"error: cannot write {str(out)!r}: {reason}\n"
+    assert captured.out == ""
+    assert blocker.read_text(encoding="utf-8") == "keep"
+
+
+def test_main_reports_an_error_without_a_reason(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(flow, "run_batch", canned("succeeded"))
+
+    def broken(path, text):
+        raise OSError
+
+    monkeypatch.setattr(run_local, "write_report", broken)
+    out = tmp_path / "report.html"
+    assert run_local.main(["--out", str(out)]) == 2
+    assert capsys.readouterr().err == f"error: cannot write {str(out)!r}: OSError\n"
 
 
 def test_hidden_characters_in_the_path_are_printed_as_escapes(

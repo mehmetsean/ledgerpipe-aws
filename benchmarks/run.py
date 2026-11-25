@@ -195,7 +195,15 @@ def main(argv: list[str]) -> int:
         return 0
     text = run_full()
     if args.write:
-        args.write.write_text(text, encoding="utf-8")
+        try:
+            args.write.write_text(text, encoding="utf-8")
+        except OSError as error:
+            reason = error.strerror or type(error).__name__
+            print(
+                f"error: cannot write {ascii(str(args.write))}: {reason}",
+                file=sys.stderr,
+            )
+            return 2
     else:
         print(text)
     return 0

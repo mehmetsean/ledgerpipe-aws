@@ -92,9 +92,24 @@ def test_main_can_run_from_another_folder(tmp_path: Path) -> None:
     assert str(ROOT / "infra") in done.stdout
 
 
-def test_left_over_group_is_stopped_and_reported(stand_in, capsys) -> None:
-    code = load().main(stand_in, wait=WAIT, settle=0.5)
+def test_left_over_group_is_stopped_and_reported(
+    stand_in, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = load()
+    real = subprocess.Popen
+    guards: list[subprocess.Popen[bytes]] = []
+
+    def spy(*args, **kwargs):
+        made = real(*args, **kwargs)
+        if args and args[0] == stand_in:
+            guards.append(made)
+        return made
+
+    monkeypatch.setattr(module.subprocess, "Popen", spy)
+    code = module.main(stand_in, wait=WAIT, settle=0.5)
     assert code == 1
+    assert len(guards) == 1
+    assert guards[0].returncode == -signal.SIGKILL
     assert capsys.readouterr().err == (
         "tf_guard_check: processes of the group are left\n"
     )

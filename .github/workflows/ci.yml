@@ -29,7 +29,7 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy --strict src demo
-      - run: pytest
+      - run: pytest -rs
       - run: make glue39
       - run: make bench-quick reproduce
       - run: make demo demo-rejected

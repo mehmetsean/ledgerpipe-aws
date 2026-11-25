@@ -1,3 +1,5 @@
+import errno
+import os
 import tempfile
 import tracemalloc
 from dataclasses import replace
@@ -150,6 +152,26 @@ def test_write_option_saves_one_file(monkeypatch, tmp_path):
     target = tmp_path / "out.md"
     assert run.main(["--write", str(target)]) == 0
     assert target.read_text(encoding="utf-8") == "text"
+
+
+def test_write_option_under_a_file_is_a_clean_error(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(run, "run_full", lambda: "text")
+    blocker = tmp_path / "file.txt"
+    blocker.write_text("keep", encoding="utf-8")
+    target = blocker / "out.md"
+    assert run.main(["--write", str(target)]) == 2
+    reason = os.strerror(errno.ENOTDIR)
+    assert capsys.readouterr().err == f"error: cannot write {str(target)!r}: {reason}\n"
+    assert blocker.read_text(encoding="utf-8") == "keep"
+
+
+def test_write_option_on_a_folder_is_a_clean_error(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(run, "run_full", lambda: "text")
+    assert run.main(["--write", str(tmp_path)]) == 2
+    reason = os.strerror(errno.EISDIR)
+    assert (
+        capsys.readouterr().err == f"error: cannot write {str(tmp_path)!r}: {reason}\n"
+    )
 
 
 def test_print_option_without_write(monkeypatch, capsys):

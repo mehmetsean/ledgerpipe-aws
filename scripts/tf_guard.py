@@ -9,6 +9,7 @@ from typing import Optional
 
 GRACE = 5.0
 POLL = 0.2
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 def group_alive(pgid: int) -> bool:
@@ -46,12 +47,16 @@ def watch(guard_pid: int, pgid: int) -> None:
     stop_group(pgid, GRACE)
 
 
-def start_watcher(tf_pid: int) -> None:
+def caught_signals() -> list[int]:
+    return [s for s in SIGNALS if signal.getsignal(s) != signal.SIG_IGN]
+
+
+def start_watcher(tf_pid: int, caught: list[int]) -> None:
     guard_pid = os.getpid()
     if os.fork() != 0:
         return
     try:
-        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        for signum in caught:
             signal.signal(signum, signal.SIG_DFL)
         os.setsid()
         null = os.open(os.devnull, os.O_RDWR)
@@ -77,7 +82,8 @@ def main(argv: list[str]) -> int:
         else:
             waiting.append(signum)
 
-    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    caught = caught_signals()
+    for signum in caught:
         signal.signal(signum, forward)
     read_end, write_end = os.pipe()
     gate = f'read go <&{read_end} || exit 1; exec {read_end}<&-; exec "$@"'
@@ -88,7 +94,7 @@ def main(argv: list[str]) -> int:
     )
     box.append(child)
     os.close(read_end)
-    start_watcher(child.pid)
+    start_watcher(child.pid, caught)
     try:
         os.write(write_end, b"go\n")
     except BrokenPipeError:

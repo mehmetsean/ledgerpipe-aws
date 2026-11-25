@@ -1,10 +1,12 @@
 import hashlib
+import os
 import re
 
 import boto3
 import pytest
 from moto import mock_aws
 
+from conftest import fake_aws_env
 from ledgerpipe.checksum import ChecksumError, sha256_hex
 
 BUCKET = "ledgerpipe-test-landing"
@@ -13,8 +15,7 @@ PART = 5 * 1024 * 1024
 
 @pytest.fixture
 def s3(monkeypatch):
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    fake_aws_env(monkeypatch)
     with mock_aws():
         client = boto3.client("s3", region_name="us-east-1")
         client.create_bucket(Bucket=BUCKET)
@@ -79,3 +80,9 @@ def test_object_without_checksum(s3):
     s3.put_object(Bucket=BUCKET, Key="plain", Body=b"abc")
     with pytest.raises(ChecksumError, match=re.escape("ChecksumSHA256 is missing")):
         sha256_hex(head(s3, "plain"))
+
+
+def test_outside_aws_settings_do_not_reach_moto(outside_aws_settings, s3):
+    s3.put_object(Bucket=BUCKET, Key="one", Body=b"abc")
+    assert s3.get_object(Bucket=BUCKET, Key="one")["Body"].read() == b"abc"
+    assert "AWS_PROFILE" not in os.environ

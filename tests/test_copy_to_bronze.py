@@ -42,6 +42,12 @@ def test_every_table_is_copied_to_its_bronze_key(aws):
     assert len(aws.keys(LANDING, f"batches/{BATCH}/")) == len(TABLES) + 1
 
 
+def test_outside_aws_settings_do_not_reach_moto(outside_aws_settings, aws):
+    aws.upload(BATCH, files())
+    assert sorted(handler(event(), None)["keys"]) == expected_keys()
+    assert aws.keys(LAKE, "bronze/") == expected_keys()
+
+
 def test_manifest_is_not_copied(aws):
     aws.upload(BATCH, files())
     handler(event(), None)

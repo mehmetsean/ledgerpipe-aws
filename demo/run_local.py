@@ -41,6 +41,10 @@ def main(argv: list[str]) -> int:
     except OutputError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
+    except OSError as error:
+        reason = error.strerror or type(error).__name__
+        print(f"error: cannot write {ascii(str(args.out))}: {reason}", file=sys.stderr)
+        return 2
     status = found.report.status
     print(f"{status}: wrote {ascii(str(args.out))}")
     wanted = "rejected" if args.rejected else "succeeded"
