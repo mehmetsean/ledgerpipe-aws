@@ -40,7 +40,7 @@ One role per function and one for the Glue job, each with an `access` policy and
 | Glue job | `s3:PutObject`, `s3:AbortMultipartUpload` | lake `silver/*` |
 | state machine | `lambda:InvokeFunction` | the four step functions, not `on_landing` |
 | state machine | `glue:StartJobRun`, `glue:GetJobRun`, `glue:GetJobRuns`, `glue:BatchStopJobRun` | the transform job |
-| state machine | `events:PutTargets`, `events:PutRule`, `events:DescribeRule` | rules named `StepFunctionsGetEventsFor*` (wildcard, see below) |
+| state machine | `events:PutTargets`, `events:PutRule`, `events:DescribeRule` | EventBridge rules matching `StepFunctionsGetEventsFor*` (wildcard, see below, name unchecked) |
 | state machine | `athena:StartQueryExecution`, `athena:GetQueryExecution`, `athena:StopQueryExecution`, `athena:GetDataCatalog` | the workgroup, the data catalog |
 | state machine | `glue:GetDatabase`, `glue:GetTable`, `glue:CreateTable`, `glue:UpdateTable` | catalog, silver and gold databases, silver tables, gold tables |
 | state machine | `s3:GetBucketLocation`, `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:AbortMultipartUpload` | the results bucket, `results/*` |
@@ -62,7 +62,7 @@ Every resource or condition value with a `*` in the role policies is in this tab
 | `/code/*` | lake object ARN | The Glue job reads its script and zip. The two file names are fixed, but the prefix keeps a new wheel readable. |
 | `/silver/*` | lake object ARN | One folder per table and batch, and the old ones that swap_silver tags. |
 | `/results/*` | results bucket object ARN | Athena writes one file per query. |
-| `:rule/StepFunctionsGetEventsFor*` | event rules in the state machine role | The `.sync` integrations for Glue and Athena make Step Functions create managed rules in EventBridge. The rule names are fixed by AWS, and the exact names were not checked, so the policy matches the common prefix. |
+| `:rule/StepFunctionsGetEventsFor*` | event rules in the state machine role | Step Functions may create EventBridge rules for `.sync` integrations. The rule name prefix was not checked against AWS docs or a real run, so the policy matches it with a wildcard. |
 | `:*` | log stream ARN of a log group, and the executions of the state machine | The log stream names are made at run time, so the policy names the log group and all of its streams. `states:DescribeExecution` takes an execution ARN, and the execution names are made at run time. |
 | `/*` | gold table ARNs | The gold views are created by the state machine, not by Terraform, so the names are not known (see design.md). Limited to database `ledger_gold`. |
 | `batches/*` | `s3:prefix` condition of `s3:ListBucket` | Limits listing to the prefix. |
