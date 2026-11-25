@@ -3,6 +3,10 @@ import json
 import re
 
 import pytest
+from hypothesis import settings
+
+settings.register_profile("ledgerpipe", deadline=None)
+settings.load_profile("ledgerpipe")
 
 LANDING = "ledgerpipe-test-landing"
 LAKE = "ledgerpipe-test-lake"

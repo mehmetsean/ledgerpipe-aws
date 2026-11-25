@@ -38,3 +38,7 @@ Check the license names: `.venv/bin/python scripts/list_licenses.py`.
 hatchling is the build backend and is not installed in the check environment. Its license is MIT. Check: `gh api repos/pypa/hatch/license --jq .license.spdx_id`.
 
 synthbiz, pinned to commit e60de62 (own repo, all rights reserved), is a dev dependency that generates the input data.
+
+## Terraform providers
+
+The Terraform under `infra/` uses two providers, pinned by `infra/.terraform.lock.hcl`: hashicorp/aws 6.74.0 and hashicorp/archive 2.8.1. Both are under the Mozilla Public License 2.0. They are downloaded by `terraform init` and are not part of this repository. Check: after `make tf-init`, run `head -3 infra/.terraform/providers/registry.terraform.io/hashicorp/archive/*/*/LICENSE.txt` (or the same path with `aws`).

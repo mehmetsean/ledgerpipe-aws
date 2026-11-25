@@ -1,12 +1,12 @@
 # ledgerpipe-aws spec (v0.1)
 
-Status: early build. Built so far: the five handlers (tested with moto and a Glue fake), `glue_job.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, `asl.py` with `steps.py`, the state machine template, the Airflow DAG file, the Terraform for the buckets, the key, the catalog and the Athena workgroup, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
+Status: early build. Built so far: the five handlers (tested with moto and a Glue fake), `glue_job.py`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py` and `cost.py` with `prices.toml`, `asl.py` with `steps.py`, the state machine template, the Airflow DAG file, the Terraform for the buckets, the key, the catalog, the Athena workgroup, the Lambda functions, the Glue job, the EventBridge rule, the state machine and the IAM roles, the seven gold view files in `sql/gold`, and their tests, with the Python 3.9 check `make glue39`. Every other feature below is planned, not built.
 
 ## Problem
 
 A finance data pipeline on AWS has many moving parts: buckets, a catalog, a transform job, a query engine, a trigger, an orchestrator and the IAM that ties them together. A reader who wants to see a tested, least privilege layout for ledger data, with accounting checks before load and an estimate of what one run costs, has to build it from scratch.
 
-ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. Plain Python holds the logic (quality checks, transform, handlers, cost estimate). Every claim is planned to have an offline check: moto for AWS API calls, direct handler calls, a walk of the state machine definition, DuckDB running the same view SQL on the same Parquet files, and `terraform validate`, `terraform test` with mock providers, tflint and checkov for the infrastructure. No AWS account is used. The code has never run on a real AWS account; the README is planned to say so in its first section.
+ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. Plain Python holds the logic (quality checks, transform, handlers, cost estimate). Every claim is planned to have an offline check: moto for AWS API calls, direct handler calls, a walk of the state machine definition, DuckDB running the same view SQL on the same Parquet files, and `terraform validate`, `terraform test` with mock providers, tflint and checkov for the infrastructure. No AWS account is used. The code has never run on a real AWS account; the README says so in its first section.
 
 ## User
 
@@ -16,15 +16,15 @@ ledgerpipe-aws is planned to be that layout. Terraform describes the AWS side. P
 
 ## Planned scope (v0.1)
 
-1. Terraform (required_version >= 1.7 for mock providers; AWS provider pinned at build time; the archive provider is planned to be added with the Lambda packages):
+1. Terraform (required_version >= 1.7 for mock providers; AWS and archive providers pinned in the lock file):
    - Built, never applied: S3 buckets `landing`, `lake` (bronze and silver prefixes), `athena-results`, `access-logs`. Public access blocked, versioning on, SSE-KMS with one customer managed key with rotation (`access-logs` uses SSE-S3, see docs/design.md), TLS-only bucket policies (TLS 1.2 or newer), `BucketOwnerEnforced` ownership, lifecycle rules that expire noncurrent object versions, objects tagged `superseded=true` expire 7 days after the object was created, and old query results. No other rule expires a batch prefix by age.
    - Built, never applied: Glue catalog, databases `ledger_bronze`, `ledger_silver`, `ledger_gold`; one table per synthbiz table in bronze (CSV) and silver (Parquet).
-   - Glue job `ledgerpipe-transform` (Python shell type, Python 3.9): bronze CSV to silver Parquet. The script `glue_job.py` is built and tested on Python 3.12 with moto S3; `make glue39` only compiles it under Python 3.9. The Terraform for the job is planned.
+   - Glue job `ledgerpipe-transform` (Python shell type, Python 3.9): bronze CSV to silver Parquet. The script `glue_job.py` is built and tested on Python 3.12 with moto S3; `make glue39` only compiles it under Python 3.9. The Terraform for the job is built and never applied: a `pythonshell` job on Python 3.9 whose script and code zip are uploaded to `code/` in the lake bucket, with `LAKE_BUCKET` set as a job argument (the Terraform sets no job environment variable, so `glue_job.py` also reads `--LAKE_BUCKET`). On that path the `--report_bucket` check compares two values from the same `StartJobRun` call, so it is weaker, and anyone who may call `glue:StartJobRun` can override the default argument.
    - Built, never applied: Athena workgroup `ledgerpipe` with enforced settings, encrypted result location and a bytes-scanned cutoff per query.
    - Airflow DAG file `dags/ledgerpipe_run.py` (built, not deployed; its tasks call helpers in `src/ledgerpipe` that compute locations, and the real work is in the handlers; it is tested offline, see Tests).
-   - Lambda functions: `on_landing` (trigger), `quality_gate`, `run_report`, `copy_to_bronze` and `swap_silver` (the five handlers are built; the Terraform that deploys them is planned). Standard library plus boto3 and botocore, planned to be zipped with the archive provider. The package relies on the boto3 copy in the Lambda Python runtime, minimum Python 3.12.
-   - EventBridge: S3 EventBridge notifications on `landing`; one rule matching `manifest.json` object creation, target `on_landing`.
-   - Step Functions state machine `ledgerpipe-run` (ASL JSON from a template file; the file is built, the Terraform that deploys it is planned).
+   - Lambda functions: `on_landing` (trigger), `quality_gate`, `run_report`, `copy_to_bronze` and `swap_silver` (the five handlers are built, and the Terraform that deploys them is built and never applied). Standard library plus boto3 and botocore, zipped with the archive provider. The package relies on the boto3 copy in the Lambda Python runtime, minimum Python 3.12.
+   - EventBridge (built, never applied): S3 EventBridge notifications on `landing`; one rule matching `batches/*/manifest.json` object creation, target `on_landing`.
+   - Step Functions state machine `ledgerpipe-run` (ASL JSON from a template file; the file and the Terraform that deploys it are built, never applied).
    - IAM: one role per function, job and state machine; policies built with `aws_iam_policy_document`, naming exact bucket prefixes, table ARNs and function ARNs. No `*` action and no `*` resource except where an AWS API accepts no resource ARN; each such case is listed with a reason in docs/iam.md.
 2. Data quality checks as plain Python on the landing CSV, before any load.
 3. Gold layer as Athena views (`sql/gold/*.sql`), created by the state machine after each load. Definitions are in the Gold views section.
@@ -108,6 +108,7 @@ The tests of the landing reader, manifest parser, planting helper, checksum deco
 - Data quality naming: each check in `quality.py` is listed in docs/quality.md with its severity and the rows it counts.
 - Silver swap (built, `tests/test_swap_silver.py`): a test reads the partition locations after the swap and asserts every partition for a period in the new batch points at it and every other partition keeps its old location. It uses a small fake Glue client in `tests/fake_glue.py`, not moto, because moto's Glue needs an extra package; the fake checks every call against the botocore model but does not model Glue's own rules.
 - ASL walk (built, `tests/test_asl.py`, with a hypothesis test that every walk of the real file ends in Succeed or Fail): every target state exists, every state is reachable, every Task has a Catch, every path ends in Succeed or Fail, no cycles, Retry and Catch rules are well formed with `States.ALL` last; six walks (pass, quality fail, Glue fail, Athena fail through the Map item processor, a failed reject report and a failed failure report) end in the expected state, and a test points `Next` of `ReportFailed` elsewhere to show that a failure takes its Catch.
+- ASL pinned copy (built, `tests/test_asl_pinned.py`): the rendered definition must equal a checked-in copy field for field, with every payload, Retry, Catch, timeout and Fail error, and the Transform timeout must equal the Glue job timeout in `infra/modules/compute/main.tf` times 60.
 - DuckDB proof (built, `tests/test_gold.py`): `sql/gold/*.sql` run in DuckDB over the Parquet from `transform.write_parquet`. Expected values come from an independent pure Python sum over the landing CSV (`tests/gold_expected.py`, two synthbiz batches) and from a hand-derived five-entry fixture written next to the test, with an overpaid invoice, every aging bucket edge and a case with no invoices. Each gold file also parses with sqlglot in the Trino dialect (a parse check only).
 - Terraform: `terraform fmt -check`, `terraform validate`, `terraform test` with `mock_provider "aws"` and `command = plan` (assert public access blocks, KMS encryption, versioning, workgroup enforcement, the lifecycle rule filters (none expires a current batch prefix), IAM `statement` input blocks without `*` actions (asserted on the inputs, because the rendered JSON is a mock string under `mock_provider`), EventBridge pattern on `manifest.json`), tflint with the AWS ruleset pinned, checkov with `--skip-download`; every skipped check is listed in `.checkov.yaml` with a reason.
 - Property tests (hypothesis): random balanced entries pass; changing one line by one cent fails exactly that `je_id`; duplicated primary keys are counted exactly; `read_table` round-trips any field text (commas, quotes, newlines, non-ASCII) written by `csv.writer` (built); malformed input (bad UTF-8, short rows, wrong header) raises `LandingError` and nothing else (built); `cast_row` then Parquet then read back equals the input, for every table, with and without partitioning (built).
@@ -150,8 +151,8 @@ One workflow, `ci.yml`, runs ruff, ruff format, mypy strict on `src/`, pytest an
 5. Cost estimate and prices file (built).
 6. Handlers with moto (built, including `copy_to_bronze` and `swap_silver`). The run report holds the event counts and timings; the check results and the cost estimate in it are planned for step 12.
 7. ASL file, walker and Airflow DAG (built).
-8. Terraform storage, catalog and Athena, with terraform test.
-9. Terraform compute, orchestration and IAM, with terraform test.
+8. Terraform storage, catalog and Athena, with terraform test (built).
+9. Terraform compute, orchestration and IAM, with terraform test (built).
 10. tflint, checkov and the check pins.
 11. Benchmark and `scripts/reproduce_readme.py` with its fixture README test.
 12. Local demo and run report.
@@ -163,7 +164,7 @@ See docs/adr.
 
 ## Repo layout
 
-Target layout. Only `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/tests/`, `docs/iam.md`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `glue_job.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests exist today.
+Target layout. Built today: `infra/main.tf`, `infra/modules/storage`, `infra/modules/catalog`, `infra/modules/athena`, `infra/modules/compute`, `infra/modules/iam`, `infra/modules/orchestration`, `infra/tests/`, `docs/iam.md`, `schema.py`, `landing.py`, `manifest.py`, `planting.py`, `checksum.py`, `quality.py`, `transform.py`, `cost.py`, `glue_job.py`, `asl.py`, `steps.py`, `handlers/`, `sql/gold`, `dags/`, `infra/statemachine/`, `docs/orchestration.md` and their tests.
 
 ```
 dags/                  ledgerpipe_run.py (Airflow, not deployed)
@@ -192,9 +193,9 @@ Limits that name a test or check describe planned work, not built work.
 - The moto S3 checksum test cannot show how real S3 marks a composite checksum: moto returns no `ChecksumType` and no `-N` suffix on the checksum for a multipart object, so the test relies on the `-N` suffix of the ETag, and `sha256_hex` also checks the other two signs. Real S3 is not called.
 - S3 to EventBridge delivery is not tested; handlers get sample event JSON.
 - Terraform mock providers return fake values; a passing plan does not prove apply works or that IAM allows every call at runtime. No IAM policy simulation is done.
-- Cost figures are estimates from a dated price file and local usage, not a bill. The prices marked "check source" in `prices.toml` were not confirmed on the page, and the Glue minimum assumes one DPU.
+- Cost figures are estimates from a dated price file and local usage, not a bill. The prices marked "check source" in `prices.toml` were not confirmed on the page, and the Glue minimum in the estimate assumes one DPU, while the Terraform job sets `max_capacity` 0.0625 (infra/modules/compute/main.tf), so the estimate does not describe that job.
 - `cost.py` needs Python 3.12 (the `requires-python` of the project), so it is not part of the Python 3.9 check. `DEFAULT_PRICES_PATH` works from a source checkout only.
-- The tests listed above run under Python 3.9 and 3.12 only. The Glue job itself, pyarrow on Python shell 3.9 and the zip in `--extra-py-files` are not run anywhere.
+- The tests listed above run under Python 3.9 and 3.12 only. The Glue job itself, pyarrow on Python shell 3.9 and the zip in `--extra-py-files` are not run anywhere. The Terraform sets no pyarrow wheel: the variable `glue_extra_py_files` takes the S3 URI of one, and whether the Python shell image already has pyarrow was not checked.
 - Lambda size and time limits are planned to be checked only against local batch sizes.
 
 ## Data and license

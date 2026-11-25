@@ -23,10 +23,11 @@ MAX_ERROR = 200
 
 
 def _args(argv: Sequence[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="ledgerpipe-transform")
+    parser = argparse.ArgumentParser(prog="ledgerpipe-transform", allow_abbrev=False)
     parser.add_argument("--batch_id", required=True)
     parser.add_argument("--landing_bucket", required=True)
     parser.add_argument("--report_bucket", required=True)
+    parser.add_argument("--LAKE_BUCKET", default="")
     found, _ = parser.parse_known_args(list(argv))
     return found
 
@@ -47,7 +48,7 @@ def _run(args: argparse.Namespace) -> None:
     if not BATCH_ID.fullmatch(batch_id):
         raise TransformError(f"batch_id {batch_id[:80]!r} must match [a-z0-9-]{{1,40}}")
     bucket = args.report_bucket
-    wanted = os.environ.get("LAKE_BUCKET", "")
+    wanted = os.environ.get("LAKE_BUCKET", "") or args.LAKE_BUCKET
     if not wanted:
         raise TransformError("environment variable LAKE_BUCKET is not set")
     if bucket != wanted:
