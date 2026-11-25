@@ -7,12 +7,12 @@ This list names direct dev dependencies and, where noted, the packages that moto
 - ruff: MIT
 - mypy: MIT
 - hypothesis: MPL-2.0 (dev dependency, used by the property tests)
-- moto: Apache-2.0 (dev dependency, fakes S3 and Step Functions in the checksum and handler tests; installed with the s3 and stepfunctions extras)
+- moto: Apache-2.0 (dev dependency, fakes S3 and Step Functions in the checksum and handler tests and in the local demo; installed with the s3 and stepfunctions extras)
 - antlr4-python3-runtime: BSD (pulled in by moto's stepfunctions extra; the package metadata License field says BSD with no variant named)
 - jsonpath-ng: Apache-2.0 (pulled in by moto's stepfunctions extra)
 - boto3: Apache-2.0 (dev dependency, the S3 client the checksum tests call; botocore comes with it under the same license)
 - pyarrow: Apache-2.0 (dev dependency, writes and reads the Parquet files in the transform tests)
-- duckdb: MIT (dev dependency, runs the gold view SQL in the tests; the name comes from the package classifier, not the license field)
+- duckdb: MIT (dev dependency, runs the gold view SQL in the tests and in the local demo; the name comes from the package classifier, not the license field)
 - sqlglot: MIT (dev dependency, parses the gold view SQL in the tests)
 - pandas: BSD-3-Clause (dev dependency, the baseline in `benchmarks/pandas_baseline.py`; it pulls in numpy 2.5.5, whose metadata says BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0, and python-dateutil, which keeps its own license)
 
@@ -38,7 +38,7 @@ Check the license names: `.venv/bin/python scripts/list_licenses.py`.
 
 hatchling is the build backend and is not installed in the check environment. Its license is MIT. Check: `gh api repos/pypa/hatch/license --jq .license.spdx_id`.
 
-synthbiz, pinned to commit e60de62 (own repo, all rights reserved), is a dev dependency that generates the input data.
+synthbiz, pinned to commit e60de62 (own repo, all rights reserved), is a dev dependency that generates the input data for the tests, the benchmark and the local demo.
 
 ## Terraform providers
 

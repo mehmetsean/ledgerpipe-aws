@@ -28,10 +28,11 @@ jobs:
       - run: uv pip install --python .venv/bin/python -e ".[dev]"
       - run: ruff check .
       - run: ruff format --check .
-      - run: mypy --strict src
+      - run: mypy --strict src demo
       - run: pytest
       - run: make glue39
       - run: make bench-quick reproduce
+      - run: make demo demo-rejected
 
   terraform:
     name: terraform

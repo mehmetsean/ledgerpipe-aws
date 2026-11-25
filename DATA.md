@@ -1,6 +1,6 @@
 # Data
 
-All data in this repo is synthetic. No data files are stored in the repo: test runs generate them with synthbiz.
+All data in this repo is synthetic. No data files are stored in the repo: test runs and the local demo generate them with synthbiz, and the demo reports under `demo/out/` are ignored by git.
 
 Used: synthbiz (https://github.com/mehmetsean/synthbiz, tag v0.2.0, commit e60de623bba11135dac1794a8e883bcc9b02face). The synthbiz LICENSE file at that commit reads: Copyright (c) 2026 Mehmet Tuzunkan. All rights reserved. Check: `gh api "repos/mehmetsean/synthbiz/contents/LICENSE?ref=e60de623bba11135dac1794a8e883bcc9b02face" --jq .content | base64 -d | head -1`
 

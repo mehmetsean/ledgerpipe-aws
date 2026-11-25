@@ -1,4 +1,4 @@
-.PHONY: setup lint types test glue39 airflow-check tf-init tf-fmt tf-validate tf-test tf-guard-check tf-catalog-check tflint checkov pins bench bench-quick reproduce all
+.PHONY: setup lint types test glue39 airflow-check tf-init tf-fmt tf-validate tf-test tf-guard-check tf-catalog-check tflint checkov pins bench bench-quick reproduce demo demo-rejected all
 
 GLUE39_TESTS = tests/test_landing.py tests/test_manifest.py tests/test_planting.py tests/test_checksum.py
 GLUE39_SOURCES = src/ledgerpipe/glue_job.py src/ledgerpipe/transform.py src/ledgerpipe/handlers/clients.py src/ledgerpipe/handlers/common.py
@@ -11,7 +11,7 @@ lint:
 	. .venv/bin/activate && ruff check . && ruff format --check .
 
 types:
-	. .venv/bin/activate && mypy --strict src
+	. .venv/bin/activate && mypy --strict src demo
 
 DENYLIST ?=
 BANNED_ENV = $(if $(wildcard $(DENYLIST)),LEDGERPIPE_BANNED_WORDS=$(DENYLIST))
@@ -75,4 +75,10 @@ bench:
 reproduce:
 	. .venv/bin/activate && python scripts/reproduce_readme.py --check
 
-all: lint types test glue39 tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins bench-quick reproduce
+demo:
+	. .venv/bin/activate && python demo/run_local.py --out demo/out/report.html
+
+demo-rejected:
+	. .venv/bin/activate && python demo/run_local.py --rejected --out demo/out/report-rejected.html
+
+all: lint types test glue39 tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins bench-quick reproduce demo demo-rejected

@@ -59,13 +59,13 @@ packages = ["src/ledgerpipe"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=ledgerpipe --cov-branch --cov-report=term-missing --cov-fail-under=100"
+addopts = "--cov=ledgerpipe --cov=demo --cov-branch --cov-report=term-missing --cov-fail-under=100"
 
 [tool.ruff]
 target-version = "py39"
 line-length = 88
 extend-exclude = ["docs", "*.md"]
-src = ["src", "tests"]
+src = ["src", "tests", "demo"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
@@ -75,8 +75,8 @@ extra-standard-library = ["tomllib"]
 
 [tool.mypy]
 strict = true
-files = ["src"]
+files = ["src", "demo"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*", "boto3", "botocore", "botocore.*"]
+module = ["pyarrow", "pyarrow.*", "boto3", "botocore", "botocore.*", "synthbiz.*"]
 ignore_missing_imports = true
