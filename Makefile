@@ -1,4 +1,4 @@
-.PHONY: setup lint types test glue39 airflow-check all
+.PHONY: setup lint types test glue39 airflow-check tf-init tf-fmt tf-validate tf-test all
 
 GLUE39_TESTS = tests/test_landing.py tests/test_manifest.py tests/test_planting.py tests/test_checksum.py
 
@@ -28,4 +28,18 @@ airflow-check:
 	uv pip install --python $(AIRFLOW_VENV)/bin/python --group airflow --constraint $(AIRFLOW_CONSTRAINTS)
 	PYTHONPATH=src $(AIRFLOW_VENV)/bin/python -m pytest -o addopts="" -q tests/test_dag.py
 
-all: lint types test glue39
+TF = terraform -chdir=infra
+
+tf-init:
+	$(TF) init -backend=false -input=false
+
+tf-fmt:
+	$(TF) fmt -check -recursive
+
+tf-validate: tf-init
+	$(TF) validate
+
+tf-test: tf-init
+	$(TF) test
+
+all: lint types test glue39 tf-fmt tf-validate tf-test
