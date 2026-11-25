@@ -96,6 +96,8 @@ the tracemalloc peak of one run, in bytes. pandas reads every column as Python
 text (dtype object) so that tracemalloc sees it, and holds all tables at once.
 The stream keeps only the key sets and entry totals. tracemalloc may not see
 every buffer of the pandas C parser, so the pandas peak could be understated.
+The record below was made before the `date_parse` and `line_one_sided` checks were added,
+which add work to both methods.
 
 | Size | Months | Stream s | Pandas s | Stream peak | Pandas peak |
 | --- | ---: | ---: | ---: | ---: | ---: |
