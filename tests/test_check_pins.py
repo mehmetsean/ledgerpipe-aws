@@ -32,11 +32,14 @@ def test_first_version() -> None:
     assert module.first_version("none") == ""
 
 
-def test_compare_reports_only_mismatches() -> None:
+def test_compare_reports_mismatch_and_missing() -> None:
     module = load()
     pins = {"a": "1.0.0", "b": "2.0.0", "c": "3.0.0"}
     problems = module.compare(pins, {"a": "1.0.0", "b": "2.0.1"})
-    assert problems == ["b: pinned 2.0.0, installed 2.0.1"]
+    assert problems == [
+        "b: pinned 2.0.0, installed 2.0.1",
+        "c: pinned 3.0.0, installed missing",
+    ]
 
 
 def test_missing_installed_tool_is_a_mismatch() -> None:
