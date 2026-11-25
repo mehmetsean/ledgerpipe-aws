@@ -1,4 +1,4 @@
-.PHONY: setup lint types test glue39 airflow-check tf-init tf-fmt tf-validate tf-test tf-catalog-check all
+.PHONY: setup lint types test glue39 airflow-check tf-init tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins all
 
 GLUE39_TESTS = tests/test_landing.py tests/test_manifest.py tests/test_planting.py tests/test_checksum.py
 GLUE39_SOURCES = src/ledgerpipe/glue_job.py src/ledgerpipe/transform.py src/ledgerpipe/handlers/clients.py src/ledgerpipe/handlers/common.py
@@ -50,4 +50,17 @@ tf-test: tf-init
 tf-catalog-check:
 	PYTHONPATH=src python3 scripts/gen_catalog_tables.py --check
 
-all: lint types test glue39 tf-fmt tf-validate tf-test tf-catalog-check
+TFLINT_CONFIG = $(CURDIR)/.tflint.hcl
+
+tflint:
+	tflint --init --config $(TFLINT_CONFIG)
+	tflint --chdir infra --recursive --config $(TFLINT_CONFIG)
+	! tflint --chdir tests/tflint_fixture --config $(TFLINT_CONFIG) --only aws_instance_invalid_type
+
+checkov:
+	checkov --config-file .checkov.yaml
+
+pins:
+	python3 scripts/check_pins.py
+
+all: lint types test glue39 tf-fmt tf-validate tf-test tf-catalog-check tflint checkov pins

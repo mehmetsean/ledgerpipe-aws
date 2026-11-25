@@ -1,0 +1,5 @@
+terraform=1.15.2
+tflint=0.66.0
+tflint-ruleset-aws=0.50.0
+tflint-ruleset-terraform=0.17.0
+checkov=3.4.11
