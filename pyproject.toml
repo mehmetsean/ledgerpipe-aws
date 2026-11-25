@@ -19,7 +19,7 @@ dev = [
     "ruff==0.17.6",
     "mypy==2.4.1",
     "hypothesis==6.170.17",
-    "moto[s3]==5.2.6",
+    "moto[s3,stepfunctions,events]==5.2.6",
     "boto3==1.44.11",
     "pyarrow==26.0.1",
     "duckdb==2.0.1",
@@ -72,5 +72,5 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*"]
+module = ["pyarrow", "pyarrow.*", "boto3", "botocore", "botocore.*"]
 ignore_missing_imports = true
