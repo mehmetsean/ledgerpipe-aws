@@ -9,7 +9,10 @@ from ledgerpipe.asl import _targets
 DESIGN = ROOT / "docs" / "design.md"
 EDGE = re.compile(r"^\s*(\w+)\s+(?:-->|-\.->|--[^>]*-->|-\.[^>]*\.->)\s+(\w+)\s*$")
 NODE = re.compile(r"^ {4}(\w+)(?:\[[^\[\]]*\]|\{[^{}]*\}|\(\[[^\[\]]*\]\))$")
+DECLARED = re.compile(r"^\s*(\w+)(?:\[[^\[\]]*\]|\{[^{}]*\}|\(\[[^\[\]]*\]\))$")
 WORD = re.compile(r"\w+")
+ARROW = re.compile(r"\s+(?:-->|-\.->|--[^>]*?-->|-\.[^>]*?\.->)\s+")
+OTHER = re.compile(r"flowchart LR|\s*subgraph \w+\[[^\[\]]*\]|\s*end")
 
 
 def text() -> str:
@@ -26,6 +29,7 @@ def read(lines: list[str], states: set[str]) -> tuple[set[str], set[tuple[str, s
     names: set[str] = set()
     edges: set[tuple[str, str]] = set()
     inside = False
+    declared = {m.group(1) for line in lines if (m := DECLARED.match(line))}
     for line in lines:
         if line.startswith("  subgraph sm["):
             inside = True
@@ -40,10 +44,18 @@ def read(lines: list[str], states: set[str]) -> tuple[set[str], set[tuple[str, s
             found = EDGE.match(line)
             if found:
                 pair = (found.group(1), found.group(2))
+                if not set(pair) <= states | declared:
+                    raise ValueError(f"undeclared node on an edge: {line!r}")
                 if set(pair) <= states:
                     edges.add(pair)
             elif states & set(WORD.findall(line)):
                 raise ValueError(f"unreadable line between states: {line!r}")
+            elif not (OTHER.fullmatch(line) or DECLARED.match(line)):
+                ends = ARROW.split(line.strip())
+                if len(ends) < 2 or not all(WORD.fullmatch(end) for end in ends):
+                    raise ValueError(f"unreadable line outside the states: {line!r}")
+                if not set(ends) <= declared:
+                    raise ValueError(f"undeclared node on an edge: {line!r}")
     return names, edges
 
 
@@ -90,6 +102,37 @@ def test_unreadable_lines_fail(line: str, where: str) -> None:
         read(lines, states())
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "  Transform --> SwapSlver",
+        "  Transfrom --> SwapSilver",
+        "  CopyToBronze -. Catch .-> ReportFail",
+        "  Transform -- job --> Nowhere",
+        "  Transfrom --> SwapSlver",
+        "  OL --> QualityGat",
+        "  Transfrom --> SI",
+        "  L --> EB --> OLL",
+        "  Lx --> EB --> OL",
+    ],
+)
+def test_edge_with_an_undeclared_node_fails(line: str) -> None:
+    lines = [*block(text()), line]
+    message = f"undeclared node on an edge: {line!r}"
+    with pytest.raises(ValueError, match=exact(message)):
+        read(lines, states())
+
+
+@pytest.mark.parametrize("line", ["  Transfrom ==> SI", "  L & EB --> OL"])
+def test_unreadable_lines_outside_the_states_fail(line: str) -> None:
+    lines = [*block(text()), line]
+    message = f"unreadable line outside the states: {line!r}"
+    with pytest.raises(ValueError, match=exact(message)):
+        read(lines, states())
+
+
 def test_edges_to_other_nodes_and_chains_without_states_are_read() -> None:
-    lines = ["  L --> EB --> OL", "  CopyToBronze --> BR", "  Transform -- job --> SI"]
+    lines = ["    L[landing]", "    EB[rule]", "    OL[on_landing]"]
+    lines += ["    BR[bronze]", "    SI[silver]", "  L --> EB --> OL"]
+    lines += ["  CopyToBronze --> BR", "  Transform -- job --> SI"]
     assert read(lines, states()) == (set(), set())

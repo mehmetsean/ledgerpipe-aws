@@ -116,7 +116,9 @@ ratio. Parquet bytes leave out file footers, so they are a lower bound. Parquet 
 only the columns the view uses. One period also reads one month of the partitioned
 `journal_lines` table. `make reproduce` recomputes every number in this table and the bytes
 tables in docs/benchmark.md, and fails if one differs. It does not reproduce the timing table,
-which is one recorded run on one machine. Time and memory against a pandas baseline are in
+which is one recorded run on one machine. That table was recorded before the `date_parse` and
+`line_one_sided` checks were added, which add work to both methods. Time and memory against a
+pandas baseline are in
 [docs/benchmark.md](docs/benchmark.md); tracemalloc may not see every buffer of the pandas C
 parser, so the pandas peak could be understated. That baseline compares time and memory only and
 is not the AWS cost driver.

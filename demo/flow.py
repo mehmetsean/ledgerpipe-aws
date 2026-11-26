@@ -478,8 +478,10 @@ USAGE_NOTES = (
     "Step Functions transitions: one per state outside the Map in the walked "
     "path, and for each gold file one per state that its Map item passes.",
     "Glue DPU-seconds: the local seconds of the transform times 0.0625 DPU. "
-    "The estimate bills at least the minimum seconds in prices.toml times "
-    "0.0625 DPU.",
+    "The cost table shows the billed quantity. The minimum applies only when "
+    "the Glue seconds are above zero: the bill is then at least the minimum "
+    "seconds in prices.toml times 0.0625 DPU. With zero Glue seconds it is "
+    "zero.",
     "Athena bytes: zero. The run only creates views, CREATE VIEW is DDL, and "
     "Athena does not charge for DDL statements "
     "(https://aws.amazon.com/athena/pricing/, read 2026-11-25). Queries that "

@@ -367,6 +367,26 @@ def test_seed_42_batch_is_not_blocking(batch):
     assert dup.failed_rows > 0
 
 
+def test_documented_label_count_matches_the_duplicate_check(tmp_path):
+    out = tmp_path / "batch"
+    args = ["generate", "--seed", "42", "--months", "12", "--size", "small"]
+    assert main([*args, "--format", "csv", "--out", str(out)]) == 0
+    doc = (ROOT / "docs" / "quality.md").read_text(encoding="utf-8")
+    assert "`grep -c exact_duplicate_payment DIR/labels.csv`" in doc
+    labels = (out / "labels.csv").read_text(encoding="utf-8").splitlines()
+    exact_rows = [row for row in labels if "exact_duplicate_payment" in row]
+    with (out / "ap_payments.csv").open("r", encoding="utf-8", newline="") as f:
+        rows = list(read_table(f, "ap_payments"))
+    results = run_checks({"ap_payments": rows})
+    dup = pick(results, "duplicate_payment", "ap_payments")
+    assert len(exact_rows) == dup.failed_rows == 1
+    assert exact_rows[0].split(",")[1] == dup.sample_ids[0]
+    for kind in ("near_duplicate_payment", "typo_duplicate_payment"):
+        missed = [row.split(",")[1] for row in labels if kind in row]
+        assert len(missed) == 1
+        assert missed[0] not in dup.sample_ids
+
+
 def test_planted_errors_are_flagged_with_exact_counts(batch):
     out, planted = plant(batch, 7, Counts(2, 3, 1, 2, 2))
     results = run_checks(out)

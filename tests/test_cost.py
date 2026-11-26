@@ -323,6 +323,23 @@ def test_glue_minimum_is_60_seconds_times_the_job_capacity(
     assert as_dict(estimate(made, PRICES))["items"][3]["cost"] == cost
 
 
+@pytest.mark.parametrize(
+    ("given", "shown"),
+    [("12.50", "12.5"), ("100.00", "100"), ("0.000", "0")],
+)
+def test_quantities_are_shown_without_trailing_zeros(given, shown):
+    result = estimate(usage(lambda_gb_seconds=Decimal(given)), PRICES)
+    assert as_dict(result)["items"][0]["quantity"] == shown
+    assert f"lambda_gb_seconds: {shown} GB-second" in as_text(result)
+
+
+def test_glue_minimum_quantity_text_has_no_trailing_zeros():
+    made = usage(glue_dpu_seconds=Decimal("0.1"), glue_capacity_dpu=Decimal("0.0625"))
+    result = estimate(made, PRICES)
+    assert as_dict(result)["items"][3]["quantity"] == "3.75"
+    assert "glue_dpu_seconds: 3.75 DPU-second" in as_text(result)
+
+
 def test_glue_minimum_at_two_dpu_and_no_run():
     two = usage(glue_dpu_seconds=Decimal(1), glue_capacity_dpu=Decimal(2))
     assert item(estimate(two, PRICES), "glue_dpu_seconds").quantity == Decimal(120)

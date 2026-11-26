@@ -45,7 +45,9 @@ The month of `posting_date` is not compared with `period`. synthbiz books accrua
 - `amount_not_negative` on `ap_invoices` fails once per negated invoice.
 - `subledger_ties_to_entry` fails on each negated invoice (its amount no longer equals the debit total) and on each subledger row that points at an unbalanced entry (the entry has one cent more in debits). The test counts these rows with its own code and compares.
 
-A synthbiz batch made with `--seed 42 --months 12 --size small` has no error-level failure, and `tests/test_quality.py` asserts it. It has `duplicate_payment` warnings. To see the labeled duplicates, run `python -m synthbiz generate --seed 42 --months 12 --size small --format csv --out DIR` and then `grep -c duplicate_payment DIR/labels.csv`.
+A synthbiz batch made with `--seed 42 --months 12 --size small` has no error-level failure, and `tests/test_quality.py` asserts it. It has `duplicate_payment` warnings. To count the labeled exact duplicates, run `python -m synthbiz generate --seed 42 --months 12 --size small --format csv --out DIR` and then `grep -c exact_duplicate_payment DIR/labels.csv`.
+
+Near and typo duplicate payments (`near_duplicate_payment` and `typo_duplicate_payment` in `labels.csv`) are not caught.
 
 Check it: `make all` runs `tests/test_quality.py`.
 
