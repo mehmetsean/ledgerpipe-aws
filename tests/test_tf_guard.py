@@ -88,6 +88,12 @@ def wait_group_gone(module: ModuleType, pgid: int) -> bool:
     return False
 
 
+def write_whole(path: Path, text: str) -> None:
+    draft = path.with_suffix(".tmp")
+    draft.write_text(text, encoding="utf-8")
+    draft.replace(path)
+
+
 def default_signals() -> None:
     for signum in WATCHED:
         signal.signal(signum, signal.SIG_DFL)
@@ -401,7 +407,7 @@ def test_watcher_resets_signal_handlers(tmp_path: Path, monkeypatch) -> None:
 
     def fake_watch(guard_pid: int, pgid: int) -> None:
         names = [signal.getsignal(s) == signal.SIG_DFL for s in WATCHED]
-        seen.write_text(repr(names), encoding="utf-8")
+        write_whole(seen, repr(names))
 
     monkeypatch.setattr(module, "watch", fake_watch)
     old = [signal.signal(s, lambda *a: None) for s in WATCHED]
@@ -423,7 +429,7 @@ def test_watcher_keeps_an_ignored_signal_ignored(tmp_path: Path, monkeypatch) ->
 
     def fake_watch(guard_pid: int, pgid: int) -> None:
         found = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
-        seen.write_text(repr(found), encoding="utf-8")
+        write_whole(seen, repr(found))
 
     monkeypatch.setattr(module, "watch", fake_watch)
     old = signal.signal(signal.SIGHUP, signal.SIG_IGN)

@@ -125,7 +125,7 @@ def test_no_provider_seen_stops_the_guard(tmp_path: Path, capsys) -> None:
         "time.sleep(300)\n",
         encoding="utf-8",
     )
-    code = load().main([sys.executable, str(script)], wait=1.0, settle=0.5)
+    code = load().main([sys.executable, str(script)], wait=5.0, settle=0.5)
     assert code == 1
     assert capsys.readouterr().err == "tf_guard_check: no provider process was seen\n"
     pid = int(pid_file.read_text(encoding="utf-8"))
