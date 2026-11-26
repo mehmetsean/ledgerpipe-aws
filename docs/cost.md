@@ -24,7 +24,7 @@ The file is a record that nothing reruns. `source` is an AWS pricing page, `regi
 
 The estimate keeps exact `Decimal` values. Math runs with 120 digits of precision. Every input number has at most 30 digits and an exponent within plus or minus 30, so a product of three inputs is exact. A division by `per` may round at the 120th digit. Any arithmetic error is raised as `CostError`.
 
-`as_text` shows each cost rounded to 10 decimal places, rounding half up (a tie goes away from zero). `as_dict` gives the same rounded values as text for JSON; the `run_report` handler writes it into the run report when its event has a `usage` object. The run total is rounded from the exact total, not summed from rounded lines. Quantities are shown exactly.
+`as_text` shows each cost rounded to 10 decimal places, rounding half up (a tie goes away from zero). `as_dict` gives the same rounded values as text for JSON; the `run_report` handler writes it into the run report when its event has a `usage` object. The run total is rounded from the exact total, not summed from rounded lines. Quantities are shown exactly, without trailing zeros. The Glue quantity is the billed one, with the minimum applied.
 
 ## Checks
 

@@ -79,6 +79,15 @@ def wait_gone(pids: list[int]) -> bool:
     return False
 
 
+def wait_group_gone(module: ModuleType, pgid: int) -> bool:
+    deadline = time.monotonic() + WAIT
+    while time.monotonic() < deadline:
+        if not module.group_alive(pgid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
 class Run:
     def __init__(self, folder: Path) -> None:
         self.script = folder / "terraform"
@@ -201,10 +210,7 @@ def test_child_that_left_the_group_is_not_stopped(run: Run) -> None:
     guard.kill()
     guard.wait(timeout=WAIT)
     assert wait_gone([stand_in])
-    deadline = time.monotonic() + WAIT
-    while module.group_alive(stand_in):
-        assert time.monotonic() < deadline, "group did not end"
-        time.sleep(0.05)
+    assert wait_group_gone(module, stand_in)
     assert alive(child)
 
 
@@ -250,7 +256,7 @@ def test_stop_group_waits_then_kills() -> None:
         module.stop_group(shell.pid, 0.5)
         assert time.monotonic() - started >= 0.5
         assert shell.wait(timeout=WAIT) == -signal.SIGKILL
-        assert not module.group_alive(shell.pid)
+        assert wait_group_gone(module, shell.pid)
     finally:
         if shell.poll() is None:
             shell.kill()

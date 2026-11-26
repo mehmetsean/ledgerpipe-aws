@@ -13,6 +13,8 @@ JOBS = ("test", "terraform")
 SETUP_IF = "${{ !github.event.repository.private }}"
 STEP_KEY = re.compile(r"^ {6}(?:- | {2})([\w-]+):(.*)$")
 JOB_KEY = re.compile(r"^ {4}([\w-]+):")
+HIDES = re.compile(r"\|\||;\s*true\b|\bset\s+\+(?:\w*e|o\s+errexit)")
+ALL_JOBS = (*JOBS, "ci")
 
 
 def read(name):
@@ -52,6 +54,11 @@ def steps(lines):
 def problems(workflow, makefile):
     found = []
     runs = []
+    for job in ALL_JOBS:
+        for step in steps(job_lines(workflow, job)):
+            for line in step.get("run", "").split("\n"):
+                if HIDES.search(line):
+                    found.append(f"job {job} hides a failure: {line}")
     for job in JOBS:
         lines = job_lines(workflow, job)
         for line in lines:
@@ -157,6 +164,31 @@ def test_the_parser_reads_every_step():
             "      - run: ruff check .\n",
             "      - run: ruff check src\n",
             "command ruff check . runs in no CI job",
+        ),
+        (
+            "      - run: make glue39\n",
+            "      - run: make glue39 || true\n",
+            "job test hides a failure: make glue39 || true",
+        ),
+        (
+            "      - run: make glue39\n",
+            "      - run: make glue39 ; true\n",
+            "job test hides a failure: make glue39 ; true",
+        ),
+        (
+            "          terraform version\n",
+            "          set +e\n          terraform version\n",
+            "job terraform hides a failure: set +e",
+        ),
+        (
+            "          terraform version\n",
+            "          set +o errexit\n          terraform version\n",
+            "job terraform hides a failure: set +o errexit",
+        ),
+        (
+            '      - run: test "$TEST_RESULT"',
+            '      - run: set +eu\n      - run: test "$TEST_RESULT"',
+            "job ci hides a failure: set +eu",
         ),
     ],
 )

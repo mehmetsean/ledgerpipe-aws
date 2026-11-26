@@ -9,6 +9,7 @@ from ledgerpipe.asl import _targets
 DESIGN = ROOT / "docs" / "design.md"
 EDGE = re.compile(r"^\s*(\w+)\s+(?:-->|-\.->|--[^>]*-->|-\.[^>]*\.->)\s+(\w+)\s*$")
 NODE = re.compile(r"^ {4}(\w+)(?:\[[^\[\]]*\]|\{[^{}]*\}|\(\[[^\[\]]*\]\))$")
+DECLARED = re.compile(r"^\s*(\w+)(?:\[[^\[\]]*\]|\{[^{}]*\}|\(\[[^\[\]]*\]\))$")
 WORD = re.compile(r"\w+")
 
 
@@ -26,6 +27,7 @@ def read(lines: list[str], states: set[str]) -> tuple[set[str], set[tuple[str, s
     names: set[str] = set()
     edges: set[tuple[str, str]] = set()
     inside = False
+    declared = {m.group(1) for line in lines if (m := DECLARED.match(line))}
     for line in lines:
         if line.startswith("  subgraph sm["):
             inside = True
@@ -42,6 +44,8 @@ def read(lines: list[str], states: set[str]) -> tuple[set[str], set[tuple[str, s
                 pair = (found.group(1), found.group(2))
                 if set(pair) <= states:
                     edges.add(pair)
+                elif set(pair) & states and not set(pair) <= states | declared:
+                    raise ValueError(f"unknown node next to a state: {line!r}")
             elif states & set(WORD.findall(line)):
                 raise ValueError(f"unreadable line between states: {line!r}")
     return names, edges
@@ -90,6 +94,23 @@ def test_unreadable_lines_fail(line: str, where: str) -> None:
         read(lines, states())
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "  Transform --> SwapSlver",
+        "  Transfrom --> SwapSilver",
+        "  CopyToBronze -. Catch .-> ReportFail",
+        "  Transform -- job --> Nowhere",
+    ],
+)
+def test_edge_with_one_state_and_an_unknown_node_fails(line: str) -> None:
+    lines = [*block(text()), line]
+    message = f"unknown node next to a state: {line!r}"
+    with pytest.raises(ValueError, match=exact(message)):
+        read(lines, states())
+
+
 def test_edges_to_other_nodes_and_chains_without_states_are_read() -> None:
-    lines = ["  L --> EB --> OL", "  CopyToBronze --> BR", "  Transform -- job --> SI"]
+    lines = ["    BR[bronze]", "    SI[silver]", "  L --> EB --> OL"]
+    lines += ["  CopyToBronze --> BR", "  Transform -- job --> SI"]
     assert read(lines, states()) == (set(), set())

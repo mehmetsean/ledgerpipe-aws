@@ -284,7 +284,8 @@ def _round_up(value: Decimal, step: Decimal) -> Decimal:
 
 
 def _item(name: str, quantity: Decimal, unit: str, line: PriceLine) -> CostItem:
-    return CostItem(name, quantity, unit, quantity * line.price / line.per)
+    shown = Decimal(f"{quantity.normalize():f}")
+    return CostItem(name, shown, unit, quantity * line.price / line.per)
 
 
 def estimate(usage: RunUsage, prices: Prices) -> CostEstimate:

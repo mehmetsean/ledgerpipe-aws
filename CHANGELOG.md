@@ -4,6 +4,7 @@
 
 First version, not released. Every step of the build plan in `docs/spec.md` is built; nothing has run on a real AWS account.
 
+- Fixes: cost quantities have no trailing zeros and the Glue usage note says the minimum is applied; the duplicate label command counts exact duplicates only, and near and typo duplicates are listed as not caught; the README states the age of the timing table; the PutObject limit reads 5 GB; the CI workflow test reports run lines that hide a failure; the diagram test fails on an edge between a state and an unknown node; the screenshot test ignores dot files; a process group test waits for the group to end.
 - Fixes: the Glue minimum is 60 seconds times the job capacity (`RunUsage.glue_capacity_dpu`); the demo no longer bills view creation, which is DDL; new error checks `date_parse` and `line_one_sided`; a limit for landing files replaced during a run; a bug report template, a screenshot and a shorter status list in the README.
 - Docs: README rewritten (lead, status list, check list, limits), an architecture diagram in `docs/design.md`, ADR 4 (terraform guard) and ADR 5 (local demo), and the spec status lines brought in line with the code.
 - CI: the terraform job also runs `make tf-guard-check`, `make all` runs it too, and `tests/test_ci_targets.py` checks that the two jobs cover every target of `make all`, that the lint, types and test steps run the same commands as their Makefile recipes, and that no job or step of the two jobs has `if` or `continue-on-error`, apart from the setup steps that run only on a public repo.

@@ -17,8 +17,18 @@ def chunks(data: bytes) -> list[str]:
     return found
 
 
+def visible(folder: Path) -> list[Path]:
+    return [p for p in folder.iterdir() if not p.name.startswith(".")]
+
+
+def test_dot_files_are_ignored(tmp_path: Path) -> None:
+    for name in (".DS_Store", "._shot.png", "shot.png"):
+        (tmp_path / name).write_bytes(b"x")
+    assert visible(tmp_path) == [tmp_path / "shot.png"]
+
+
 def test_the_screenshot_is_a_small_png_with_no_metadata() -> None:
-    shots = list((ROOT / "docs" / "screenshots").iterdir())
+    shots = visible(ROOT / "docs" / "screenshots")
     assert shots == [ROOT / SHOT]
     data = (ROOT / SHOT).read_bytes()
     assert data.startswith(b"\x89PNG\r\n\x1a\n")
