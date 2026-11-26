@@ -88,6 +88,11 @@ def wait_group_gone(module: ModuleType, pgid: int) -> bool:
     return False
 
 
+def default_signals() -> None:
+    for signum in WATCHED:
+        signal.signal(signum, signal.SIG_DFL)
+
+
 class Run:
     def __init__(self, folder: Path) -> None:
         self.script = folder / "terraform"
@@ -117,6 +122,7 @@ class Run:
             env=self.env,
             stdin=subprocess.DEVNULL,
             start_new_session=True,
+            preexec_fn=default_signals,
         )
         self.started.append(guard)
         return guard
@@ -219,6 +225,7 @@ def test_stand_in_reads_stdin_without_a_terminal(run: Run) -> None:
         [sys.executable, str(GUARD), "stdin"],
         env=run.env,
         stdin=subprocess.PIPE,
+        preexec_fn=default_signals,
     )
     run.started.append(guard)
     assert guard.stdin is not None
@@ -248,6 +255,7 @@ def test_stop_group_waits_then_kills() -> None:
         ["/bin/sh", "-c", code],
         stdout=subprocess.PIPE,
         start_new_session=True,
+        preexec_fn=default_signals,
     )
     try:
         assert shell.stdout is not None
@@ -267,7 +275,11 @@ def test_stop_group_waits_then_kills() -> None:
 
 def test_stop_group_returns_early_when_group_obeys() -> None:
     module = load()
-    shell = subprocess.Popen(["/bin/sh", "-c", "sleep 300"], start_new_session=True)
+    shell = subprocess.Popen(
+        ["/bin/sh", "-c", "sleep 300"],
+        start_new_session=True,
+        preexec_fn=default_signals,
+    )
     reaper = threading.Thread(target=shell.wait)
     reaper.start()
     try:
@@ -362,6 +374,7 @@ def drive(run: Run, mode: str, *args: str) -> subprocess.CompletedProcess[str]:
         [sys.executable, str(driver), mode, *args],
         env=run.env,
         stdin=subprocess.DEVNULL,
+        preexec_fn=default_signals,
         capture_output=True,
         text=True,
         timeout=WAIT,

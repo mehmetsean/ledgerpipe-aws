@@ -18,13 +18,18 @@ def chunks(data: bytes) -> list[str]:
 
 
 def visible(folder: Path) -> list[Path]:
-    return [p for p in folder.iterdir() if not p.name.startswith(".")]
+    return [
+        p
+        for p in folder.iterdir()
+        if p.name != ".DS_Store" and not p.name.startswith("._")
+    ]
 
 
 def test_dot_files_are_ignored(tmp_path: Path) -> None:
-    for name in (".DS_Store", "._shot.png", "shot.png"):
+    for name in (".DS_Store", "._shot.png", ".hidden.png", "shot.png"):
         (tmp_path / name).write_bytes(b"x")
-    assert visible(tmp_path) == [tmp_path / "shot.png"]
+    kept = [tmp_path / ".hidden.png", tmp_path / "shot.png"]
+    assert sorted(visible(tmp_path)) == kept
 
 
 def test_the_screenshot_is_a_small_png_with_no_metadata() -> None:

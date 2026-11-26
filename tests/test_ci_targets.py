@@ -13,8 +13,49 @@ JOBS = ("test", "terraform")
 SETUP_IF = "${{ !github.event.repository.private }}"
 STEP_KEY = re.compile(r"^ {6}(?:- | {2})([\w-]+):(.*)$")
 JOB_KEY = re.compile(r"^ {4}([\w-]+):")
-HIDES = re.compile(r"\|\||;\s*true\b|\bset\s+\+(?:\w*e|o\s+errexit)")
-ALL_JOBS = (*JOBS, "ci")
+RUN_WORD = re.compile(r"""(?<![\w.-])["']?run["']?\s*:""")
+RUN_LINE = re.compile(r"^(?: {6}- | {8})run: (\S.*)$")
+SHELL_KEY = re.compile(r"""(?<![\w.-])["']?shell["']?\s*:""")
+MAKE_RUN = re.compile(r"make(?: [a-z][a-z0-9-]*)+")
+CI_RUN = 'test "$TEST_RESULT" = "success" && test "$TERRAFORM_RESULT" = "success"'
+PINNED = (
+    "uv venv --clear --seed --python 3.12 .venv",
+    'echo "$PWD/.venv/bin" >> "$GITHUB_PATH"',
+    'uv pip install --python .venv/bin/python -e ".[dev]"',
+    "ruff check .",
+    "ruff format --check .",
+    "mypy --strict src demo",
+    "pytest -rs",
+    r'''mkdir -p "$RUNNER_TEMP/tf-cache" "$RUNNER_TEMP/tf-data"
+echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/tf-cache" >> "$GITHUB_ENV"
+echo "TF_DATA_DIR=$RUNNER_TEMP/tf-data" >> "$GITHUB_ENV"''',
+    "terraform version\n"
+    "v=$(terraform version -json | python3 -c "
+    """'import json,sys; print(json.load(sys.stdin)["terraform_version"])')\n"""
+    r"""if [ "$(printf '%s\n1.7.0\n' "$v" | sort -V | head -n 1)" != "1.7.0" ]; then
+  echo "terraform $v is too old: version 1.7 or newer is needed for mock providers" >&2
+  exit 1
+fi""",
+    r'''uv venv --clear --python 3.12 "$RUNNER_TEMP/checkov-venv"
+uv pip install --quiet --python "$RUNNER_TEMP/checkov-venv/bin/python" "checkov==3.4.11"
+echo "$RUNNER_TEMP/checkov-venv/bin" >> "$GITHUB_PATH"
+echo "TFLINT_PLUGIN_DIR=$RUNNER_TEMP/tflint-plugins" >> "$GITHUB_ENV"
+mkdir -p "$RUNNER_TEMP/tflint-plugins"''',
+    CI_RUN,
+)
+CI_JOB = (
+    """    name: ci
+    needs: [test, terraform]
+    if: always()
+    timeout-minutes: 5
+    runs-on: ${{ github.event.repository.private && """
+    """fromJSON('["self-hosted","tuzunko-local"]') || 'ubuntu-latest' }}
+    env:
+      TEST_RESULT: ${{ needs.test.result }}
+      TERRAFORM_RESULT: ${{ needs.terraform.result }}
+    steps:
+      - run: """ + CI_RUN
+)
 
 
 def read(name):
@@ -51,14 +92,51 @@ def steps(lines):
     return found
 
 
-def problems(workflow, makefile):
+def not_allowed(workflow):
     found = []
+    lines = workflow.split("\n")
+    at = 0
+    while at < len(lines):
+        line = lines[at]
+        at += 1
+        if "continue-on-error" in line:
+            found.append("continue-on-error is used")
+        if SHELL_KEY.search(line):
+            found.append("a shell key is used")
+        if not RUN_WORD.search(line):
+            continue
+        key = RUN_LINE.match(line)
+        if not key:
+            found.append(f"run key in another form: {line.strip()}")
+            continue
+        body = []
+        while at < len(lines) and (
+            not lines[at].strip() or lines[at].startswith(" " * 9)
+        ):
+            body.append(lines[at])
+            at += 1
+        while body and not body[-1].strip():
+            body.pop()
+        value = key.group(1)
+        if value == "|":
+            value = "\n".join(more[10:] for more in body)
+        elif value.startswith(("|", ">")):
+            found.append(f"block style is not allowed: {value}")
+            continue
+        elif body:
+            found.append(f"run goes on to more lines: {value}")
+            continue
+        if not MAKE_RUN.fullmatch(value) and value not in PINNED:
+            found.append(f"run is not allowed: {value}")
+    return found
+
+
+def problems(workflow, makefile):
+    found = not_allowed(workflow)
+    ci = "\n".join(job_lines(workflow, "ci")).rstrip()
+    if ci != CI_JOB:
+        found.append("the ci job text changed")
     runs = []
-    for job in ALL_JOBS:
-        for step in steps(job_lines(workflow, job)):
-            for line in step.get("run", "").split("\n"):
-                if HIDES.search(line):
-                    found.append(f"job {job} hides a failure: {line}")
     for job in JOBS:
         lines = job_lines(workflow, job)
         for line in lines:
@@ -133,69 +211,135 @@ def test_the_parser_reads_every_step():
 
 
 @pytest.mark.parametrize(
-    "old, new, problem",
+    "old, new, expected",
     [
         (
             "      - run: make glue39\n",
             "      - run: make glue39\n        if: false\n",
-            "job test has a step with if",
+            ["job test has a step with if"],
         ),
         (
             "      - run: pytest -rs\n",
             "      - if: false\n        run: pytest -rs\n",
-            "job test has a step with if",
+            ["job test has a step with if"],
         ),
         (
             "      - run: mypy --strict src demo\n",
             "      - run: mypy --strict src demo\n        continue-on-error: true\n",
-            "job test has a step with continue-on-error",
+            [
+                "continue-on-error is used",
+                "job test has a step with continue-on-error",
+            ],
         ),
         (
             "    timeout-minutes: 20\n",
             "    timeout-minutes: 20\n    if: false\n",
-            "job terraform has if",
+            ["job terraform has if"],
         ),
         (
             "      - run: make demo demo-rejected\n",
             "      - run: make demo\n",
-            "target demo-rejected runs in no CI job",
+            ["target demo-rejected runs in no CI job"],
         ),
         (
             "      - run: ruff check .\n",
             "      - run: ruff check src\n",
-            "command ruff check . runs in no CI job",
+            [
+                "run is not allowed: ruff check src",
+                "command ruff check . runs in no CI job",
+            ],
         ),
         (
             "      - run: make glue39\n",
             "      - run: make glue39 || true\n",
-            "job test hides a failure: make glue39 || true",
+            ["run is not allowed: make glue39 || true"],
         ),
         (
             "      - run: make glue39\n",
-            "      - run: make glue39 ; true\n",
-            "job test hides a failure: make glue39 ; true",
+            "      - run: make glue39 ; :\n",
+            ["run is not allowed: make glue39 ; :"],
         ),
         (
-            "          terraform version\n",
-            "          set +e\n          terraform version\n",
-            "job terraform hides a failure: set +e",
+            "      - run: make glue39\n",
+            "      - run: make glue39 | tee log\n",
+            ["run is not allowed: make glue39 | tee log"],
         ),
         (
-            "          terraform version\n",
-            "          set +o errexit\n          terraform version\n",
-            "job terraform hides a failure: set +o errexit",
+            "      - run: make glue39\n",
+            "      - run: make glue39 &\n",
+            ["run is not allowed: make glue39 &"],
         ),
         (
-            '      - run: test "$TEST_RESULT"',
-            '      - run: set +eu\n      - run: test "$TEST_RESULT"',
-            "job ci hides a failure: set +eu",
+            "      - run: make glue39\n",
+            "      - run: make -i glue39\n",
+            [
+                "run is not allowed: make -i glue39",
+            ],
+        ),
+        (
+            "      - run: make glue39\n",
+            "      - run: make glue39\n          || true\n",
+            ["run goes on to more lines: make glue39"],
+        ),
+        (
+            "      - run: make glue39\n",
+            "      - run: >\n          make glue39\n          || true\n",
+            [
+                "block style is not allowed: >",
+                "target glue39 runs in no CI job",
+            ],
+        ),
+        (
+            "      - run: make glue39\n",
+            "      - {run: make glue39 || true}\n",
+            [
+                "run key in another form: - {run: make glue39 || true}",
+                "target glue39 runs in no CI job",
+            ],
+        ),
+        (
+            "      - run: make glue39\n",
+            "      - run: make glue39\n        shell: bash {0}\n",
+            ["a shell key is used"],
+        ),
+        (
+            "      - run: |\n          terraform version\n",
+            "      - run: |\n          set -x +e\n          terraform version\n",
+            ["run is not allowed: set -x +e\n"],
+        ),
+        (
+            "      - run: |\n          terraform version\n",
+            "      - run: |-\n          set +e\n          terraform version\n",
+            ["block style is not allowed: |-"],
+        ),
+        (
+            "    timeout-minutes: 5\n",
+            "    timeout-minutes: 5\n    continue-on-error: true\n",
+            ["continue-on-error is used", "the ci job text changed"],
+        ),
+        (
+            '      - run: test "$TEST_RESULT" = "success"'
+            ' && test "$TERRAFORM_RESULT" = "success"\n',
+            "      - run: true\n",
+            ["run is not allowed: true", "the ci job text changed"],
+        ),
+        (
+            "      TEST_RESULT: ${{ needs.test.result }}\n",
+            "      TEST_RESULT: success\n",
+            ["the ci job text changed"],
         ),
     ],
 )
-def test_a_changed_workflow_is_found(old, new, problem):
+def test_a_changed_workflow_is_found(old, new, expected):
     workflow = read(".github/workflows/ci.yml")
     assert workflow.count(old) == 1
-    assert problems(workflow.replace(old, new), read("Makefile")) == [problem]
+    found = problems(workflow.replace(old, new), read("Makefile"))
+    assert len(found) == len(expected), found
+    for got, wanted in zip(found, expected):
+        if wanted.endswith("\n"):
+            assert got.startswith(wanted), got
+        else:
+            assert got == wanted
 
 
 def test_an_extra_recipe_command_is_found():
