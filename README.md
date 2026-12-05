@@ -128,7 +128,8 @@ Athena reports. The headline ratio mixes three effects: Parquet compression, col
 partition pruning. One period is the last month in the data (the latest period folder of
 `journal_lines`). The Athena pricing page states a 10 MB minimum per query, which the cost model
 takes as 10 MiB (see [docs/cost.md](docs/cost.md)), so at these sizes the real bill would be that
-minimum: the ratio is a scan volume ratio, not a cost ratio. Parquet bytes leave out file footers, so they are a lower bound. Parquet columns means
+minimum: the ratio is a scan volume ratio, not a cost ratio. Parquet bytes leave out file footers,
+so they are a lower bound. Parquet columns means
 only the columns the view uses. One period also reads one month of the partitioned
 `journal_lines` table. `make reproduce` recomputes every number in this table and the bytes
 tables in docs/benchmark.md, and fails if one differs. It does not reproduce the timing table,
