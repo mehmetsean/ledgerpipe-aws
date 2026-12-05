@@ -13,6 +13,8 @@ import run  # noqa: E402
 
 SECTION = "## Benchmark"
 ALLOWED_PROSE_NUMBERS = {"42", "12", "10"}
+HEADLINE_SIZE = "medium"
+HEADLINE_MONTHS = 12
 HEADLINE = "CSV bytes divided by Parquet bytes, one period (headline)"
 LABEL_CSV = f"CSV bytes read by {bytes_scanned.HEADLINE_VIEW}"
 LABEL_ALL = "Parquet bytes, referenced columns, all periods"
@@ -108,7 +110,7 @@ def recompute() -> tuple[dict[str, str], list[str]]:
                 bytes_scanned.write_silver(csv_dir, silver)
                 rows = bytes_scanned.bytes_rows(csv_dir, silver)
                 blocks.append(doc_block(size, months, rows))
-                if (size, months) == ("medium", 12):
+                if (size, months) == (HEADLINE_SIZE, HEADLINE_MONTHS):
                     view = [r for r in rows if r[0] == bytes_scanned.HEADLINE_VIEW][0]
                     expected = readme_numbers(view[1], view[2], view[3])
     return expected, blocks

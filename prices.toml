@@ -46,7 +46,7 @@ round_to = "1048576"
 source = "https://aws.amazon.com/athena/pricing/"
 region = "us-east-1"
 date_read = "2026-11-25"
-note = "10 MB minimum and rounding read on page; price per TB and byte size of a TB not confirmed: check source"
+note = "10 MB minimum and rounding up to the nearest megabyte read on page; the page does not say a megabyte is 1048576 bytes, which minimum and round_to assume; price per TB and byte size of a TB not confirmed: check source"
 
 [s3_put]
 price = "0.005"
