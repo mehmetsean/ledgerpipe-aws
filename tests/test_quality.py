@@ -31,6 +31,9 @@ from ledgerpipe.transform import TransformError, cast_row
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULTS = {"string": "x", "integer": "0", "date": "2025-01-15"}
+CLEAN_SEED = 42
+CLEAN_MONTHS = 12
+CLEAN_SIZE = "small"
 
 
 def make(table, **given):
@@ -347,7 +350,8 @@ def test_duplicate_keys_counted_exactly(keys):
 @pytest.fixture(scope="module")
 def batch(tmp_path_factory):
     out = tmp_path_factory.mktemp("quality") / "batch"
-    args = ["generate", "--seed", "42", "--months", "12", "--size", "small"]
+    args = ["generate", "--seed", str(CLEAN_SEED), "--months", str(CLEAN_MONTHS)]
+    args += ["--size", CLEAN_SIZE]
     assert main([*args, "--format", "csv", "--out", str(out)]) == 0
     tables = {}
     for table in TABLES:
@@ -369,7 +373,8 @@ def test_seed_42_batch_is_not_blocking(batch):
 
 def test_documented_label_count_matches_the_duplicate_check(tmp_path):
     out = tmp_path / "batch"
-    args = ["generate", "--seed", "42", "--months", "12", "--size", "small"]
+    args = ["generate", "--seed", str(CLEAN_SEED), "--months", str(CLEAN_MONTHS)]
+    args += ["--size", CLEAN_SIZE]
     assert main([*args, "--format", "csv", "--out", str(out)]) == 0
     doc = (ROOT / "docs" / "quality.md").read_text(encoding="utf-8")
     assert "`grep -c exact_duplicate_payment DIR/labels.csv`" in doc

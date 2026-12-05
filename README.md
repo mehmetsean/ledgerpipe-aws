@@ -1,10 +1,20 @@
 # ledgerpipe-aws
 
-**Problem.** A ledger batch that lands in a data lake can break accounting rules (an entry that does not balance, a key with no parent, a bad period), and a query over raw CSV reads every byte of every column.
+**Problem.** A ledger batch that lands in a data lake can break accounting rules (an entry that
+does not balance, a key with no parent, a bad period), and a query over raw CSV reads every byte
+of every column.
 
-**What was measured.** Whether 13 quality checks pass a clean batch and flag planted errors of 5 kinds with exact counts (tests/test_quality.py). The bytes a gold view reads from CSV and from Parquet, recomputed by `make reproduce` (scripts/reproduce_readme.py).
+**What was measured.** Whether the 12 error level quality checks pass a clean batch and flag
+planted errors of 5 kinds with exact counts (tests/test_quality.py). The bytes a gold view reads
+from CSV and from Parquet, recomputed by `make reproduce` (scripts/reproduce_readme.py).
 
-**Result.** On synthetic data, a clean synthbiz seed 42 batch has no error level failure, and every planted error is flagged with its exact count. Near and typo duplicate payments are not caught. For `fct_trial_balance_monthly` (medium size, 12 months), CSV reads 450716 bytes and Parquet reads 3536 bytes for one period, 127.5x less. Athena bills at least 10 MiB per query, so at this size that is a scan ratio, not a cost saving. Nothing here has run on AWS.
+**Result.** On synthetic data, a clean synthbiz seed 42 batch (small size, 12 months) has no
+error level failure, and every planted error is flagged with its exact count. Near and typo
+duplicate payments are not caught. For `fct_trial_balance_monthly` (medium size, 12 months), CSV
+reads 450716 bytes for all periods and Parquet reads 3536 bytes for one period, 127.5x less. The
+[Athena pricing page](https://aws.amazon.com/athena/pricing/) states a 10 MB minimum per query,
+which the cost model takes as 10 MiB, so at this size that is a scan ratio, not a cost saving.
+Nothing here has run on AWS.
 
 ledgerpipe-aws is a small AWS pipeline for synthetic ledger data: S3, Glue, Athena, Lambda,
 EventBridge and Step Functions, described in Terraform, with plain Python for the logic. It
@@ -116,9 +126,9 @@ The numbers are for the gold view `fct_trial_balance_monthly` on synthbiz seed 4
 12 months. Bytes come from Parquet metadata (compressed column chunks) and may differ from what
 Athena reports. The headline ratio mixes three effects: Parquet compression, column pruning and
 partition pruning. One period is the last month in the data (the latest period folder of
-`journal_lines`). Athena bills at least 10 MiB per query (see [docs/cost.md](docs/cost.md)), so
-at these sizes the real bill would be that minimum: the ratio is a scan volume ratio, not a cost
-ratio. Parquet bytes leave out file footers, so they are a lower bound. Parquet columns means
+`journal_lines`). The Athena pricing page states a 10 MB minimum per query, which the cost model
+takes as 10 MiB (see [docs/cost.md](docs/cost.md)), so at these sizes the real bill would be that
+minimum: the ratio is a scan volume ratio, not a cost ratio. Parquet bytes leave out file footers, so they are a lower bound. Parquet columns means
 only the columns the view uses. One period also reads one month of the partitioned
 `journal_lines` table. `make reproduce` recomputes every number in this table and the bytes
 tables in docs/benchmark.md, and fails if one differs. It does not reproduce the timing table,
