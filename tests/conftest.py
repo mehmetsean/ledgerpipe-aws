@@ -1,13 +1,17 @@
 import hashlib
+import importlib.util
 import json
 import os
 import re
 
 import pytest
-from hypothesis import settings
 
-settings.register_profile("ledgerpipe", deadline=None)
-settings.load_profile("ledgerpipe")
+# The Airflow test environment only installs the DAG dependencies.
+if importlib.util.find_spec("hypothesis") is not None:
+    from hypothesis import settings
+
+    settings.register_profile("ledgerpipe", deadline=None)
+    settings.load_profile("ledgerpipe")
 
 LANDING = "ledgerpipe-test-landing"
 LAKE = "ledgerpipe-test-lake"
