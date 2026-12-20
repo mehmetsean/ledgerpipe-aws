@@ -1,4 +1,6 @@
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -44,6 +46,19 @@ def test_airflow_group_pins_are_exact_and_not_in_dev():
     assert names == ["apache-airflow", "pytest", "boto3"]
     dev = " ".join(data["project"]["optional-dependencies"]["dev"])
     assert "airflow" not in dev
+
+
+def test_shared_fixtures_load_without_hypothesis():
+    # A fresh interpreter keeps the active pytest plugins out of this import.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.modules['hypothesis'] = None; import conftest",
+        ],
+        cwd=ROOT / "tests",
+        check=True,
+    )
 
 
 def test_makefile_constraints_tag_matches_the_airflow_pin():
